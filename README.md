@@ -12,7 +12,7 @@ SKSE plugin that records camera, actors, bones, faces and scene events to compac
 
 ## Version history
 ### Build 19
-- New: recordings are written as `.dmz` (no `.jsonl` any more), lossless.
+- New: recordings are written as `.dmz` (no `.jsonl` any more), lossless. Format is "DMZ2": the Viewer's DMZ1 plus one column for per-sample extras (`pz`, `fp`) so they compress too.
 - New: each recording gets its own folder named `[prefix_][name_]rec_STAMP`; long recordings put every part (`_part2`, ...) in that folder.
 - New: `<recording>.log` in that folder with the Director Mode log lines from that recording only.
 - Changed: NamePrevRec / naming at stop renames the folder and its files.

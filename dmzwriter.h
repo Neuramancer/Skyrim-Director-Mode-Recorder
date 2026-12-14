@@ -1,5 +1,5 @@
-// DMZ1 writer for Director Mode: turns recording lines into compact .dmz blocks on a background thread.
-// Format = the same one the Director Viewer reads ("DMZ1", then blocks [u32 packedLen][u32 rawLen][raw deflate]).
+// DMZ2 writer (DMZ1 plus one "ext" column for extra per-sample keys such as pz and fp) for Director Mode: turns recording lines into compact .dmz blocks on a background thread.
+// Format = the same one the Director Viewer reads ("DMZ2", then blocks [u32 packedLen][u32 rawLen][raw deflate]).
 // Each block is independent, so a crash loses at most the block still being collected (about 10 seconds).
 // Anything that does not fit the columns exactly is stored as an ordinary text line, so nothing is ever lost.
 #pragma once
@@ -29,7 +29,7 @@ namespace dmz {
     constexpr double SCV[7] = { 100, 100, 100, 1e4, 1e4, 1e4, 1e3 };
     constexpr double SCB[8] = { 1e3, 1e3, 1e3, 1e3, 10, 10, 10, 1e3 };
     constexpr double SCF = 1e3;
-    enum { SEQ, TXT, HDR, CAM, ID, FLG, META, X, Y, Z, AX, AY, AZ, SC, B0, B1, B2, B3, B4, B5, B6, B7, F, NSTREAM };
+    enum { SEQ, TXT, HDR, CAM, ID, FLG, META, X, Y, Z, AX, AY, AZ, SC, B0, B1, B2, B3, B4, B5, B6, B7, F, EXT, NSTREAM };
 
     using Bytes = std::vector<std::uint8_t>;
     inline void Vi(Bytes& a, std::uint64_t n) {
@@ -56,6 +56,7 @@ namespace dmz {
     struct Plan {
         std::int64_t t = 0;
         std::int64_t cam[7] = {};
+        std::string ext;                            // raw extra keys between "t" and "cam", e.g. "pz":1,"fp":1,
         std::vector<Act> acts;
     };
 
@@ -126,7 +127,19 @@ namespace dmz {
         if (!Ch(c, '{') || !Str(c, key) || key != "\"t\"" || !Ch(c, ':') || !Num(c, d)) return false;
         if (d < 0 || d != std::floor(d) || d > 9e15) return false;
         pl.t = static_cast<std::int64_t>(d);
-        if (!Ch(c, ',') || !Str(c, key) || key != "\"cam\"" || !Ch(c, ':')) return false;
+        pl.ext.clear();
+        if (!Ch(c, ',')) return false;
+        Ws(c);
+        const char* extStart = c.p;
+        for (;;) {
+            Ws(c);
+            const char* keyStart = c.p;
+            if (!Str(c, key)) return false;
+            if (key == "\"cam\"") { pl.ext.assign(extStart, keyStart); break; }
+            std::string raw;
+            if (!Ch(c, ':') || !SkipValue(c, raw) || !Ch(c, ',')) return false;
+        }
+        if (!Ch(c, ':')) return false;
         std::vector<double> arr;
         if (!NumArray(c, arr) || arr.size() != 7) return false;
         for (int i = 0; i < 7; i++) if (!Q(arr[i], SCC[i], pl.cam[i])) return false;
@@ -203,6 +216,7 @@ namespace dmz {
     inline bool PackBlock(const std::vector<std::string>& lines, Bytes& out) {
         Bytes st[NSTREAM];
         std::int64_t t = 0, cam[7] = {};
+        std::string prevExt;
         std::unordered_map<std::uint32_t, ActState> acts;
         std::unordered_map<std::uint32_t, std::string> meta;
         Plan pl;
@@ -215,6 +229,8 @@ namespace dmz {
                 continue;
             }
             st[SEQ].push_back(0);
+            if (pl.ext == prevExt) st[EXT].push_back(0);
+            else { st[EXT].push_back(1); Vi(st[EXT], pl.ext.size()); st[EXT].insert(st[EXT].end(), pl.ext.begin(), pl.ext.end()); prevExt = pl.ext; }
             Zz(st[HDR], pl.t - t); t = pl.t;
             Vi(st[HDR], pl.acts.size());
             for (int i = 0; i < 7; i++) { Zz(st[CAM], pl.cam[i] - cam[i]); cam[i] = pl.cam[i]; }
@@ -273,7 +289,7 @@ namespace dmz {
             Close();
             file_.open(p, std::ios::out | std::ios::binary | std::ios::trunc);
             if (!file_.is_open()) return false;
-            file_.write("DMZ1", 4);
+            file_.write("DMZ2", 4);
             file_.flush();
             done_ = false; failed_ = false; open_ = true;
             cur_.clear();
