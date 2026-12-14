@@ -7,7 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(CommonLibSSE CONFIG REQUIRED)
 find_package(ZLIB REQUIRED)
 
-add_commonlibsse_plugin(${PROJECT_NAME} NAME "DirectorMode" SOURCES plugin.cpp)
+add_commonlibsse_plugin(${PROJECT_NAME} NAME "DirectorMode" MINIMUM_SKSE_VERSION 0.0.0 SOURCES plugin.cpp)
 
 target_link_libraries(${PROJECT_NAME} PRIVATE ZLIB::ZLIB)
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
