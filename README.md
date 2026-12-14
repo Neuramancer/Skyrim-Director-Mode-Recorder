@@ -1,18 +1,26 @@
 # Director Recorder (Director Mode plugin)
 
-SKSE plugin that records camera, actors, bones, faces and scene events to `.jsonl` for the Director Viewer. Recording only; runs standalone.
+SKSE plugin that records camera, actors, bones, faces and scene events to compact `.dmz` files (one folder per recording) for the Director Viewer and Director Editor. Recording only; runs standalone.
 
-## Existing features (as of build 18)
+## Existing features (as of build 19)
 - Records camera, actors (position, bones, face data), scene (SexLab) events, hits, deaths and environment events; marker zones with overlay.
 - Hotkeys with per-key Shift/Ctrl/Alt: record on/off, place marker, clear markers, scene-move key log, skin dump.
 - Skin change watcher and skin dump reports; still corpses stop writing bones; scene sex log.
 - Settings panel in the SKSE Menu Framework.
+- Writes `.dmz` directly (about 80x smaller than `.jsonl`), saved in blocks about every 10 s so a crash loses at most 10 s.
+- One folder per recording under `SKSE\DirectorModeRecordings`, holding all parts and a `.log` with only that recording's log lines. Renaming the folder is the easy way to rename a recording; NamePrevRec renames folder, parts and log together.
 
 ## Version history
+### Build 19
+- New: recordings are written as `.dmz` (no `.jsonl` any more), lossless.
+- New: each recording gets its own folder named `[prefix_][name_]rec_STAMP`; long recordings put every part (`_part2`, ...) in that folder.
+- New: `<recording>.log` in that folder with the Director Mode log lines from that recording only.
+- Changed: NamePrevRec / naming at stop renames the folder and its files.
+- Needs zlib (added to vcpkg.json).
 ### Build 18
 - New: Shift/Ctrl/Alt checkboxes sit on their own line under each hotkey (they were hidden in a narrow window before).
 - New defaults (applied once): Shift+R record, Shift+N place marker, Alt+N clear markers.
 ### Build 17
 - Still corpses stop writing bones; scene sex log. (Earlier builds: modifier hotkeys, key capture fix, skin watcher.)
 ### Planned
-- Build 19: write `.dmz` directly in small blocks.
+- Scene metadata recording; voice-line log.

@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -16,6 +17,7 @@
 #include <unordered_set>
 
 #include "SKSEMenuFramework.h"
+#include "dmzwriter.h"
 
 // windows.h turns GetObject into GetObjectW, which breaks Papyrus variable access further down.
 #ifdef GetObject
@@ -36,7 +38,7 @@ namespace {
     std::atomic<bool> g_recording{ false };
     std::thread g_thread;
     std::mutex g_mutex;
-    std::ofstream g_out;
+    dmz::Writer g_out;                   // build 19: recordings are written straight into compact .dmz files
     std::chrono::steady_clock::time_point g_start;
     std::chrono::steady_clock::time_point g_lastFlush;
     std::chrono::steady_clock::time_point g_lastNotice;
@@ -76,9 +78,14 @@ namespace {
     int g_segment = 1;                   // part number of a long recording
     std::chrono::steady_clock::time_point g_firstStart;  // start of the first part
     std::string g_pendingName;           // NamePrevRec while still recording: applied at stop
-    std::filesystem::path g_lastPath;    // last finished recording
-    std::string g_lastStamp;
+    std::filesystem::path g_lastDir;     // folder of the last finished recording (build 19: one folder per recording)
+    std::string g_lastBaseStamp;
     std::string g_lastPrefix;
+    std::string g_lastName;
+    std::filesystem::path g_sessionDir;  // folder of the recording in progress (all of its parts go in here)
+    std::string g_sessionPrefix;         // prefix and name are fixed when the first part starts
+    std::string g_sessionName;
+    std::uintmax_t g_logOffset = 0;      // size of DirectorMode.log when this recording started
 
     // The normal SKSE folder. SKSE::log::log_directory() can return a placeholder
     // folder name on newer game versions, so build the usual path ourselves.
@@ -875,7 +882,7 @@ namespace {
     // Runs on the game thread.
     void WriteSample() {
         std::lock_guard lock(g_mutex);
-        if (!g_recording.load() || !g_out.is_open()) return;
+        if (!g_recording.load() || !g_out.IsOpen()) return;
 
         auto player = RE::PlayerCharacter::GetSingleton();
         if (!player || !player->Is3DLoaded()) return;
@@ -1097,13 +1104,10 @@ namespace {
             line += "}";
         }
         line += "]}\n";
-        g_out << skeletonLines << extra << line;
+        g_out.AddText(skeletonLines);
+        g_out.AddText(extra);
+        g_out.AddText(line);   // the writer saves a finished block every ~10 s, so a crash loses at most that much
         ++g_samples;
-
-        if (now - g_lastFlush > std::chrono::seconds(1)) {
-            g_out.flush();  // at most about one second of data can be lost in a crash
-            g_lastFlush = now;
-        }
     }
 
     void StopRecording();
@@ -1116,8 +1120,8 @@ namespace {
 
     void WriteEventLine(const std::string& s) {
         std::lock_guard lock(g_mutex);
-        if (!g_recording.load() || !g_out.is_open()) return;
-        g_out << s;
+        if (!g_recording.load() || !g_out.IsOpen()) return;
+        g_out.AddText(s);
     }
 
     // Equip and unequip events, for every actor.
@@ -1591,14 +1595,27 @@ namespace {
     // Renames the last finished recording. Returns a message for the console.
     std::string RenameLast(const std::string& rawName) {
         auto name = Sanitize(rawName);
-        if (g_lastPath.empty()) return "No finished recording to rename yet.";
-        auto newPath = g_lastPath.parent_path() / (StemFor(g_lastStamp, g_lastPrefix, name) + ".jsonl");
+        if (g_lastDir.empty()) return "No finished recording to rename yet.";
+        const auto oldStem = StemFor(g_lastBaseStamp, g_lastPrefix, g_lastName);
+        const auto newStem = StemFor(g_lastBaseStamp, g_lastPrefix, name);
+        auto newDir = g_lastDir.parent_path() / newStem;
         std::error_code ec;
-        if (std::filesystem::exists(newPath, ec)) return "A file with that name already exists: " + newPath.filename().string();
-        std::filesystem::rename(g_lastPath, newPath, ec);
+        if (!std::filesystem::exists(g_lastDir, ec)) return "The recording folder is gone: " + g_lastDir.filename().string();
+        if (newDir != g_lastDir && std::filesystem::exists(newDir, ec)) return "A folder with that name already exists: " + newStem;
+        // rename the files inside first (parts and log start with the recording name), then the folder
+        std::vector<std::filesystem::path> inside;
+        for (auto& e : std::filesystem::directory_iterator(g_lastDir, ec)) inside.push_back(e.path());
+        for (auto& p : inside) {
+            auto fn = p.filename().string();
+            if (fn.rfind(oldStem, 0) != 0) continue;
+            std::error_code ec2;
+            std::filesystem::rename(p, g_lastDir / (newStem + fn.substr(oldStem.size())), ec2);
+        }
+        std::filesystem::rename(g_lastDir, newDir, ec);
         if (ec) return "Could not rename: " + ec.message();
-        g_lastPath = newPath;
-        return "Renamed to " + newPath.filename().string();
+        g_lastDir = newDir;
+        g_lastName = name;
+        return "Renamed to " + newStem;
     }
 
     std::string ArgOf(RE::SCRIPT_FUNCTION::ScriptData* data) {
@@ -1715,6 +1732,28 @@ namespace {
         }
     }
 
+    // Copies the part of DirectorMode.log that belongs to this recording next to its parts.
+    void WriteLogCopy() {
+        if (g_sessionDir.empty()) return;
+        spdlog::default_logger()->flush();
+        auto src = SkseDir() / "DirectorMode.log";
+        std::ifstream in(src, std::ios::binary);
+        if (!in) return;
+        in.seekg(0, std::ios::end);
+        const auto size = static_cast<std::uintmax_t>(in.tellg());
+        const auto from = g_logOffset <= size ? g_logOffset : 0;
+        in.seekg(static_cast<std::streamoff>(from));
+        std::string body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const auto stem = StemFor(g_baseStamp, g_sessionPrefix, g_sessionName);
+        std::ofstream out(g_sessionDir / (stem + ".log"), std::ios::binary | std::ios::trunc);
+        if (!out) return;
+        out << "Director Mode plugin build 19 - log for recording " << stem << "\n"
+            << "Game " << REL::Module::get().version().string() << ", parts so far: " << g_segment << "\n"
+            << "Only the log lines written since this recording started (everything else is in DirectorMode.log).\n"
+            << "----------------------------------------------------------------\n"
+            << body;
+    }
+
     void StartRecording(bool continued) {
         auto base = SkseDir();
         if (base.empty()) return;
@@ -1736,23 +1775,29 @@ namespace {
                 g_segment = 1;
                 g_baseStamp = stamp;
                 g_firstStart = std::chrono::steady_clock::now();
+                g_sessionPrefix = g_prefix;
+                g_sessionName = g_nextName;
+                g_sessionDir = dir / StemFor(g_baseStamp, g_sessionPrefix, g_sessionName);
+                std::error_code lec;
+                g_logOffset = std::filesystem::file_size(base / "DirectorMode.log", lec);
+                if (lec) g_logOffset = 0;
             } else {
                 ++g_segment;
             }
             g_curStamp = g_baseStamp + (g_segment > 1 ? "_part" + std::to_string(g_segment) : std::string{});
-            g_curPrefix = g_prefix;
+            g_curPrefix = g_sessionPrefix;
             g_pendingName.clear();
-            g_path = dir / (StemFor(g_curStamp, g_curPrefix, g_nextName) + ".jsonl");
-            g_out.open(g_path, std::ios::out | std::ios::trunc);
-            if (!g_out.is_open()) {
+            std::filesystem::create_directories(g_sessionDir, ec);
+            g_path = g_sessionDir / (StemFor(g_curStamp, g_sessionPrefix, g_sessionName) + ".dmz");
+            g_out.Open(g_path);
+            if (!g_out.IsOpen()) {
                 spdlog::error("Could not open recording file {}", g_path.string());
                 RE::DebugNotification("Director: could not open recording file");
                 return;
             }
-            g_out << std::format("{{\"format\":\"directormode-2\",\"game\":\"{}\",\"sample_ms\":{},\"bone_every\":{},\"bone_fields\":\"qx,qy,qz,qw,tx,ty,tz,scale\",\"part\":{},\"offset_ms\":{}}}\n",
+            g_out.AddText(std::format("{{\"format\":\"directormode-2\",\"game\":\"{}\",\"sample_ms\":{},\"bone_every\":{},\"bone_fields\":\"qx,qy,qz,qw,tx,ty,tz,scale\",\"part\":{},\"offset_ms\":{}}}\n",
                                  REL::Module::get().version().string(), kSampleMs, kBoneEvery, g_segment,
-                                 std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - g_firstStart).count());
-            g_out.flush();
+                                 std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - g_firstStart).count()));
             g_samples = 0;
             g_lastPose.clear();
             g_deadBones.clear();
@@ -1787,6 +1832,7 @@ namespace {
         if (g_cfg.skinAuto) SKSE::GetTaskInterface()->AddTask([] { DumpSkin("recording start"); });
         g_thread = std::thread(SamplerLoop);
         spdlog::info("Recording started: {}", g_path.string());
+        WriteLogCopy();
         RE::DebugNotification(("Director: recording " + g_path.stem().string() + " (press " + ComboName(g_cfg.toggleKey, g_cfg.toggleMods) + " to stop)").c_str());
     }
 
@@ -1795,17 +1841,17 @@ namespace {
         if (g_thread.joinable()) g_thread.join();
         {
             std::lock_guard lock(g_mutex);
-            if (g_out.is_open()) {
-                g_out.flush();
-                g_out.close();
-            }
+            g_out.Close();   // writes the last block and waits for it to reach the disk
         }
         std::error_code ec;
         std::filesystem::remove(MarkerPath(), ec);
         spdlog::info("Recording stopped: {} samples, file {}", g_samples, g_path.string());
-        g_lastPath = g_path;
-        g_lastStamp = g_curStamp;
-        g_lastPrefix = g_curPrefix;
+        g_lastDir = g_sessionDir;
+        g_lastBaseStamp = g_baseStamp;
+        g_lastPrefix = g_sessionPrefix;
+        g_lastName = g_sessionName;
+        if (g_out.Failed()) spdlog::error("A block of the recording could not be written (disk full?)");
+        WriteLogCopy();
         if (!g_pendingName.empty()) {
             auto msg = RenameLast(g_pendingName);
             g_pendingName.clear();
@@ -2071,7 +2117,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
     SKSE::Init(skse);
     SetupLog();
 
-    spdlog::info("Director Mode loaded (build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
+    spdlog::info("Director Mode loaded (build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
     spdlog::info("Game version: {}", REL::Module::get().version().string());
     CheckForUnfinishedRecording();
 
