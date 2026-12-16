@@ -877,6 +877,17 @@ namespace {
     std::unordered_set<std::uint32_t> g_seenActors;
     std::unordered_map<std::uint32_t, bool> g_isDragon;
     std::int64_t g_lastEnvMs = -10000;
+    std::uint32_t g_lastPlaceCell = 0xFFFFFFFF;   // cell last written as a "place" line
+
+    // "Plugin.esp|LOCALID" for a form, so a recording still points at the right form after the load order changes.
+    std::string Qualified(const RE::TESForm* f) {
+        if (!f) return "";
+        auto id = f->GetFormID();
+        const RE::TESFile* file = f->GetFile(0);
+        if (!file) return std::format("|{:X}", id);
+        const std::uint32_t local = (id >> 24) == 0xFE ? (id & 0xFFF) : (id & 0xFFFFFF);
+        return std::format("{}|{:X}", file->GetFilename(), local);
+    }
     float g_lastCamSent = 0;
 
     // Runs on the game thread.
@@ -973,8 +984,8 @@ namespace {
             if (g_seenActors.insert(e.a->GetFormID()).second) {
                 auto base = e.a->GetActorBase();
                 auto race = e.a->GetRace();
-                extra += std::format("{{\"ev\":\"actor\",\"t\":{},\"id\":{},\"base\":{},\"n\":\"{}\",\"race\":\"{}\",\"pc\":{},\"dead\":{}}}\n",
-                                     ms, e.a->GetFormID(), base ? base->GetFormID() : 0, Escape(e.a->GetName()),
+                extra += std::format("{{\"ev\":\"actor\",\"t\":{},\"id\":{},\"base\":{},\"bq\":\"{}\",\"n\":\"{}\",\"race\":\"{}\",\"pc\":{},\"dead\":{}}}\n",
+                                     ms, e.a->GetFormID(), base ? base->GetFormID() : 0, Escape(Qualified(base).c_str()), Escape(e.a->GetName()),
                                      Escape(race && race->GetName() ? race->GetName() : ""), e.a == player ? 1 : 0,
                                      e.a->IsDead() ? 1 : 0);
             }
@@ -992,6 +1003,16 @@ namespace {
                 wxPct = sky->currentWeatherPct;
             }
             auto cell = player->GetParentCell();
+            const std::uint32_t cellId = cell ? cell->GetFormID() : 0;
+            if (cellId != g_lastPlaceCell) {   // where the scene happens: written at the start and whenever the cell changes
+                g_lastPlaceCell = cellId;
+                auto ws = player->GetWorldspace();
+                auto p = player->GetPosition();
+                extra += std::format("{{\"ev\":\"place\",\"t\":{},\"cell\":{},\"cq\":\"{}\",\"cn\":\"{}\",\"int\":{},\"ws\":{},\"wq\":\"{}\",\"wn\":\"{}\",\"x\":{:.1f},\"y\":{:.1f},\"z\":{:.1f}}}\n",
+                                     ms, cellId, Escape(Qualified(cell).c_str()), Escape(cell && cell->GetName() ? cell->GetName() : ""),
+                                     (cell && cell->IsInteriorCell()) ? 1 : 0, ws ? ws->GetFormID() : 0, Escape(Qualified(ws).c_str()),
+                                     Escape(ws && ws->GetName() ? ws->GetName() : ""), p.x, p.y, p.z);
+            }
             extra += std::format("{{\"ev\":\"env\",\"t\":{},\"hour\":{:.4f},\"wx\":{},\"wxp\":{:.3f},\"cell\":{},\"int\":{}}}\n", ms,
                                  hour, wx, wxPct, cell ? cell->GetFormID() : 0, (cell && cell->IsInteriorCell()) ? 1 : 0);
         }
@@ -1806,6 +1827,7 @@ namespace {
             g_seenActors.clear();
             g_isDragon.clear();
             g_lastEnvMs = -10000;
+            g_lastPlaceCell = 0xFFFFFFFF;
             g_prevMs = -1;
             g_wasPaused = false;
             g_worstGap = 0;
@@ -2117,7 +2139,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
     SKSE::Init(skse);
     SetupLog();
 
-    spdlog::info("Director Mode loaded (build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
+    spdlog::info("Director Mode loaded (build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
     spdlog::info("Game version: {}", REL::Module::get().version().string());
     CheckForUnfinishedRecording();
 
