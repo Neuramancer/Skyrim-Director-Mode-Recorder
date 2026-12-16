@@ -12,7 +12,7 @@ SKSE plugin that records camera, actors, bones, faces and scene events to compac
 
 ## Version history
 ### Build 20
-- New: a `place` line at the start of every recording and whenever the cell changes: cell, worldspace (names and plugin-qualified ids) and the player position. The Editor uses it to go to the recorded location.
+- New: a `place` line at the start of every recording and whenever the cell changes: cell, worldspace (names, editor ids and plugin-qualified ids) and the player position. The Editor uses it to go to the recorded location.
 - New: actor lines carry `bq`, the actor's base form as `Plugin.esp|LOCALID`, so spawning keeps working if the load order changes.
 
 ### Build 19

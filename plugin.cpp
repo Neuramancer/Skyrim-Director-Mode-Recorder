@@ -1008,10 +1008,11 @@ namespace {
                 g_lastPlaceCell = cellId;
                 auto ws = player->GetWorldspace();
                 auto p = player->GetPosition();
-                extra += std::format("{{\"ev\":\"place\",\"t\":{},\"cell\":{},\"cq\":\"{}\",\"cn\":\"{}\",\"int\":{},\"ws\":{},\"wq\":\"{}\",\"wn\":\"{}\",\"x\":{:.1f},\"y\":{:.1f},\"z\":{:.1f}}}\n",
+                extra += std::format("{{\"ev\":\"place\",\"t\":{},\"cell\":{},\"cq\":\"{}\",\"cn\":\"{}\",\"int\":{},\"ws\":{},\"wq\":\"{}\",\"wn\":\"{}\",\"ce\":\"{}\",\"we\":\"{}\",\"x\":{:.1f},\"y\":{:.1f},\"z\":{:.1f}}}\n",
                                      ms, cellId, Escape(Qualified(cell).c_str()), Escape(cell && cell->GetName() ? cell->GetName() : ""),
                                      (cell && cell->IsInteriorCell()) ? 1 : 0, ws ? ws->GetFormID() : 0, Escape(Qualified(ws).c_str()),
-                                     Escape(ws && ws->GetName() ? ws->GetName() : ""), p.x, p.y, p.z);
+                                     Escape(ws && ws->GetName() ? ws->GetName() : ""), Escape(cell && cell->GetFormEditorID() ? cell->GetFormEditorID() : ""),
+                                     Escape(ws && ws->GetFormEditorID() ? ws->GetFormEditorID() : ""), p.x, p.y, p.z);
             }
             extra += std::format("{{\"ev\":\"env\",\"t\":{},\"hour\":{:.4f},\"wx\":{},\"wxp\":{:.3f},\"cell\":{},\"int\":{}}}\n", ms,
                                  hour, wx, wxPct, cell ? cell->GetFormID() : 0, (cell && cell->IsInteriorCell()) ? 1 : 0);
