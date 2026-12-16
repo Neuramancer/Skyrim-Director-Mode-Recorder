@@ -85,7 +85,7 @@ namespace {
     std::filesystem::path g_sessionDir;  // folder of the recording in progress (all of its parts go in here)
     std::string g_sessionPrefix;         // prefix and name are fixed when the first part starts
     std::string g_sessionName;
-    std::uintmax_t g_logOffset = 0;      // size of DirectorMode.log when this recording started
+    std::uintmax_t g_logOffset = 0;      // size of DirectorMode_Recorder.log when this recording started
 
     // The normal SKSE folder. SKSE::log::log_directory() can return a placeholder
     // folder name on newer game versions, so build the usual path ourselves.
@@ -109,7 +109,7 @@ namespace {
         }
         std::error_code ec;
         std::filesystem::create_directories(folder, ec);
-        auto path = folder / "DirectorMode.log";
+        auto path = folder / "DirectorMode_Recorder.log";
         auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(path.string(), true);
         auto logger = std::make_shared<spdlog::logger>("log", std::move(sink));
         spdlog::set_default_logger(std::move(logger));
@@ -1754,11 +1754,11 @@ namespace {
         }
     }
 
-    // Copies the part of DirectorMode.log that belongs to this recording next to its parts.
+    // Copies the part of DirectorMode_Recorder.log that belongs to this recording next to its parts.
     void WriteLogCopy() {
         if (g_sessionDir.empty()) return;
         spdlog::default_logger()->flush();
-        auto src = SkseDir() / "DirectorMode.log";
+        auto src = SkseDir() / "DirectorMode_Recorder.log";
         std::ifstream in(src, std::ios::binary);
         if (!in) return;
         in.seekg(0, std::ios::end);
@@ -1769,9 +1769,9 @@ namespace {
         const auto stem = StemFor(g_baseStamp, g_sessionPrefix, g_sessionName);
         std::ofstream out(g_sessionDir / (stem + ".log"), std::ios::binary | std::ios::trunc);
         if (!out) return;
-        out << "Director Mode plugin build 19 - log for recording " << stem << "\n"
+        out << "Director Mode: Recorder build 21 - log for recording " << stem << "\n"
             << "Game " << REL::Module::get().version().string() << ", parts so far: " << g_segment << "\n"
-            << "Only the log lines written since this recording started (everything else is in DirectorMode.log).\n"
+            << "Only the log lines written since this recording started (everything else is in DirectorMode_Recorder.log).\n"
             << "----------------------------------------------------------------\n"
             << body;
     }
@@ -1801,7 +1801,7 @@ namespace {
                 g_sessionName = g_nextName;
                 g_sessionDir = dir / StemFor(g_baseStamp, g_sessionPrefix, g_sessionName);
                 std::error_code lec;
-                g_logOffset = std::filesystem::file_size(base / "DirectorMode.log", lec);
+                g_logOffset = std::filesystem::file_size(base / "DirectorMode_Recorder.log", lec);
                 if (lec) g_logOffset = 0;
             } else {
                 ++g_segment;
@@ -2140,9 +2140,14 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
     SKSE::Init(skse);
     SetupLog();
 
-    spdlog::info("Director Mode loaded (build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
+    spdlog::info("Director Mode: Recorder loaded (build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
     spdlog::info("Game version: {}", REL::Module::get().version().string());
     CheckForUnfinishedRecording();
+    {
+        std::error_code oec;
+        if (std::filesystem::exists("Data\\SKSE\\Plugins\\DirectorMode.dll", oec))
+            spdlog::warn("OLD Recorder file DirectorMode.dll is still installed next to DirectorMode_Recorder.dll: delete DirectorMode.dll (two recorders would run)");
+    }
 
     SKSE::GetMessagingInterface()->RegisterListener([](SKSE::MessagingInterface::Message* msg) {
         if (msg->type == SKSE::MessagingInterface::kDataLoaded) {
@@ -2154,7 +2159,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
             ApplyNamingFile();
             if (auto ui = RE::UI::GetSingleton()) ui->AddEventSink<RE::MenuOpenCloseEvent>(MenuSink::Get());
             if (SKSEMenuFramework::IsInstalled()) {
-                SKSEMenuFramework::SetSection("Director Mode");
+                SKSEMenuFramework::SetSection("Director Mode: Recorder");
                 SKSEMenuFramework::AddSectionItem("Settings", RenderSettings);
                 SKSEMenuFramework::AddHudElement(RenderOverlay);
                 spdlog::info("SKSE Menu Framework found: settings panel and zone overlay registered");
@@ -2178,8 +2183,8 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
                 modSource->AddEventSink(ModEventSink::Get());
             }
             InstallConsoleCommands();
-            spdlog::info("Director Mode ready: press {} to start and stop recording", ComboName(g_cfg.toggleKey, g_cfg.toggleMods));
-            RE::ConsoleLog::GetSingleton()->Print("Director Mode: press %s to record", ComboName(g_cfg.toggleKey, g_cfg.toggleMods).c_str());
+            spdlog::info("Director Mode: Recorder ready: press {} to start and stop recording", ComboName(g_cfg.toggleKey, g_cfg.toggleMods));
+            RE::ConsoleLog::GetSingleton()->Print("Director Mode: Recorder: press %s to record", ComboName(g_cfg.toggleKey, g_cfg.toggleMods).c_str());
         }
     });
 

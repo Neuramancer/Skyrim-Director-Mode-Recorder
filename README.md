@@ -1,8 +1,8 @@
-# Director Recorder (Director Mode plugin)
+# Director Mode: Recorder
 
-SKSE plugin that records camera, actors, bones, faces and scene events to compact `.dmz` files (one folder per recording) for the Director Viewer and Director Editor. Recording only; runs standalone.
+SKSE plugin that records camera, actors, bones, faces and scene events to compact `.dmz` files (one folder per recording) for Director Mode: Viewer and Director Mode: Editor. Recording only; runs standalone.
 
-## Existing features (as of build 20)
+## Existing features (as of build 21)
 - Records camera, actors (position, bones, face data), scene (SexLab) events, hits, deaths and environment events; marker zones with overlay.
 - Hotkeys with per-key Shift/Ctrl/Alt: record on/off, place marker, clear markers, scene-move key log, skin dump.
 - Skin change watcher and skin dump reports; still corpses stop writing bones; scene sex log.
@@ -11,6 +11,11 @@ SKSE plugin that records camera, actors, bones, faces and scene events to compac
 - One folder per recording under `SKSE\DirectorModeRecordings`, holding all parts and a `.log` with only that recording's log lines. Renaming the folder is the easy way to rename a recording; NamePrevRec renames folder, parts and log together.
 
 ## Version history
+### Build 21
+- Renamed: the project is now "Director Mode" with three parts: Director Mode: Recorder (this plugin), Director Mode: Editor and Director Mode: Viewer.
+- Changed file names: `DirectorMode_Recorder.dll` (was `DirectorMode.dll`) and log `SKSE\DirectorMode_Recorder.log` (was `DirectorMode.log`). Menu section is "Director Mode: Recorder". The recordings folder `DirectorModeRecordings`, `DirectorModeSettings.ini`, `naming.txt` and `prefix.txt` keep their names, so settings and old recordings carry over.
+- New: the log warns if the old `DirectorMode.dll` is still installed (it must be deleted or two recorders run).
+- Install: delete the old `DirectorMode.dll` (and `.pdb`) and put in `DirectorMode_Recorder.dll`.
 ### Build 20
 - New: a `place` line at the start of every recording and whenever the cell changes: cell, worldspace (names, editor ids and plugin-qualified ids) and the player position. The Editor uses it to go to the recorded location.
 - New: actor lines carry `bq`, the actor's base form as `Plugin.esp|LOCALID`, so spawning keeps working if the load order changes.

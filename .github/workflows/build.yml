@@ -28,10 +28,10 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path package/SKSE/Plugins | Out-Null
-          Copy-Item build/DirectorMode.dll package/SKSE/Plugins/
-          if (Test-Path build/DirectorMode.pdb) { Copy-Item build/DirectorMode.pdb package/SKSE/Plugins/ }
+          Copy-Item build/DirectorMode_Recorder.dll package/SKSE/Plugins/
+          if (Test-Path build/DirectorMode_Recorder.pdb) { Copy-Item build/DirectorMode_Recorder.pdb package/SKSE/Plugins/ }
 
       - uses: actions/upload-artifact@v4
         with:
-          name: DirectorMode
+          name: DirectorMode_Recorder
           path: package
