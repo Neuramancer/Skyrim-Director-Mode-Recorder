@@ -888,6 +888,23 @@ namespace {
         const std::uint32_t local = (id >> 24) == 0xFE ? (id & 0xFFF) : (id & 0xFFFFFF);
         return std::format("{}|{:X}", file->GetFilename(), local);
     }
+    // "look" event: what an actor wears and its basic body numbers, so the Editor can dress a stand-in copy.
+    std::mutex g_lookMx;
+    std::unordered_set<std::uint32_t> g_lookDirty;   // actors whose equipment changed since their last look line
+    std::string LookLine(RE::Actor* a, std::int64_t ms) {
+        auto base = a->GetActorBase();
+        std::string worn;
+        auto inv = a->GetInventory([](RE::TESBoundObject& o) { return o.IsArmor() || o.IsWeapon() || o.IsAmmo(); });
+        for (auto& kv : inv) {
+            if (!kv.first || !kv.second.second || !kv.second.second->IsWorn()) continue;
+            if (!worn.empty()) worn += ",";
+            worn += std::format("\"{}\"", Escape(Qualified(kv.first).c_str()));
+        }
+        auto outfit = base ? base->defaultOutfit : nullptr;
+        return std::format("{{\"ev\":\"look\",\"t\":{},\"id\":{},\"sex\":{},\"wt\":{:.1f},\"ht\":{:.3f},\"outfit\":\"{}\",\"worn\":[{}]}}\n",
+                           ms, a->GetFormID(), base ? (int)base->GetSex() : -1, base ? base->weight : 0.f, base ? base->height : 1.f,
+                           Escape(Qualified(outfit).c_str()), worn);
+    }
     float g_lastCamSent = 0;
 
     // Runs on the game thread.
@@ -988,7 +1005,14 @@ namespace {
                                      ms, e.a->GetFormID(), base ? base->GetFormID() : 0, Escape(Qualified(base).c_str()), Escape(e.a->GetName()),
                                      Escape(race && race->GetName() ? race->GetName() : ""), e.a == player ? 1 : 0,
                                      e.a->IsDead() ? 1 : 0);
+                extra += LookLine(e.a, ms);
             }
+        }
+        {   // equipment changed since the last look line: write a fresh one
+            std::vector<std::uint32_t> dirty;
+            { std::lock_guard<std::mutex> lk(g_lookMx); if (!g_lookDirty.empty()) { dirty.assign(g_lookDirty.begin(), g_lookDirty.end()); g_lookDirty.clear(); } }
+            for (auto id : dirty)
+                for (auto& e : entries) if (e.a->GetFormID() == id) { extra += LookLine(e.a, ms); break; }
         }
 
         // Environment: game hour, weather, cell. Twice a second, so sleeping and waiting can be replayed.
@@ -1162,6 +1186,7 @@ namespace {
             if (auto form = RE::TESForm::LookupByID(e->baseObject)) {
                 if (auto n = form->GetName()) itemName = n;
             }
+            { std::lock_guard<std::mutex> lk(g_lookMx); g_lookDirty.insert(actor->GetFormID()); }
             WriteEventLine(std::format("{{\"ev\":\"equip\",\"t\":{},\"actor\":{},\"item\":{},\"name\":\"{}\",\"on\":{}}}\n",
                                        NowMs(), actor->GetFormID(), e->baseObject, Escape(itemName),
                                        e->equipped ? 1 : 0));
@@ -1769,7 +1794,7 @@ namespace {
         const auto stem = StemFor(g_baseStamp, g_sessionPrefix, g_sessionName);
         std::ofstream out(g_sessionDir / (stem + ".log"), std::ios::binary | std::ios::trunc);
         if (!out) return;
-        out << "Director Mode: Recorder build 21 - log for recording " << stem << "\n"
+        out << "Director Mode: Recorder build 22 - log for recording " << stem << "\n"
             << "Game " << REL::Module::get().version().string() << ", parts so far: " << g_segment << "\n"
             << "Only the log lines written since this recording started (everything else is in DirectorMode_Recorder.log).\n"
             << "----------------------------------------------------------------\n"
@@ -2140,7 +2165,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
     SKSE::Init(skse);
     SetupLog();
 
-    spdlog::info("Director Mode: Recorder loaded (build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
+    spdlog::info("Director Mode: Recorder loaded (build 22: look events with worn gear, sex, weight and height per actor; build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
     spdlog::info("Game version: {}", REL::Module::get().version().string());
     CheckForUnfinishedRecording();
     {

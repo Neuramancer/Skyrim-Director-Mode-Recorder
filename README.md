@@ -2,7 +2,7 @@
 
 SKSE plugin that records camera, actors, bones, faces and scene events to compact `.dmz` files (one folder per recording) for Director Mode: Viewer and Director Mode: Editor. Recording only; runs standalone.
 
-## Existing features (as of build 21)
+## Existing features (as of build 22)
 - Records camera, actors (position, bones, face data), scene (SexLab) events, hits, deaths and environment events; marker zones with overlay.
 - Hotkeys with per-key Shift/Ctrl/Alt: record on/off, place marker, clear markers, scene-move key log, skin dump.
 - Skin change watcher and skin dump reports; still corpses stop writing bones; scene sex log.
@@ -11,6 +11,10 @@ SKSE plugin that records camera, actors, bones, faces and scene events to compac
 - One folder per recording under `SKSE\DirectorModeRecordings`, holding all parts and a `.log` with only that recording's log lines. Renaming the folder is the easy way to rename a recording; NamePrevRec renames folder, parts and log together.
 
 ## Version history
+### Build 22
+- New `look` event: for every actor, the first time it is seen and again whenever its equipment changes, the recording now holds what it is wearing (armour, clothing, weapons, ammo as plugin-qualified ids), its default outfit, sex, weight and height. Before this, only equip/unequip changes during the recording were written, so the starting outfit was unknown. The Editor will use it to dress stand-in copies.
+- Not yet recorded: RaceMenu/BodySlide/OBody body-morph values (they live in the RaceMenu plugin's own data and need its interface). Planned.
+
 ### Build 21
 - Renamed: the project is now "Director Mode" with three parts: Director Mode: Recorder (this plugin), Director Mode: Editor and Director Mode: Viewer.
 - Changed file names: `DirectorMode_Recorder.dll` (was `DirectorMode.dll`) and log `SKSE\DirectorMode_Recorder.log` (was `DirectorMode.log`). Menu section is "Director Mode: Recorder". The recordings folder `DirectorModeRecordings`, `DirectorModeSettings.ini`, `naming.txt` and `prefix.txt` keep their names, so settings and old recordings carry over.
