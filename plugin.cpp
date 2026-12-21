@@ -1347,6 +1347,48 @@ namespace {
     }
 
     // Writes one text report (SKSE\DirectorModeRecordings\SkinDumps) and, while recording, one "skin" event.
+    // Debug: list what an actor is wearing, slot by slot (no inventory search). Target = player, or the actor under the crosshair.
+    void DumpEquipment(bool crosshair) {
+        auto player = RE::PlayerCharacter::GetSingleton();
+        if (!player) return;
+        RE::Actor* who = player;
+        if (crosshair) {
+            if (auto cp = RE::CrosshairPickData::GetSingleton()) {
+                auto r = cp->target.get();
+                if (r) if (auto* ac = r->As<RE::Actor>()) who = ac;
+            }
+        }
+        std::string out;
+        const auto tt = std::time(nullptr);
+        char tb[32]; std::strftime(tb, sizeof tb, "%Y-%m-%d %H:%M:%S", std::localtime(&tt));
+        const char* nm = who->GetName();
+        out += std::format("=== Equipment report {} - {} ({:08X}) ===\n", tb, nm ? nm : "?", who->GetFormID());
+        int n = 0;
+        auto inv = who->GetInventory([](RE::TESBoundObject& o) { return o.IsArmor() || o.IsWeapon() || o.IsAmmo(); });
+        for (auto& kv : inv) {
+            if (!kv.first || !kv.second.second || !kv.second.second->IsWorn()) continue;
+            auto* o = kv.first;
+            const char* on = o->GetName();
+            std::string slots;
+            if (auto* arm = o->As<RE::TESObjectARMO>()) {
+                const std::uint32_t m = static_cast<std::uint32_t>(arm->GetSlotMask());
+                for (int bit = 0; bit < 32; bit++) if (m & (1u << bit)) slots += std::to_string(bit + 30) + " ";
+            } else slots = o->IsWeapon() ? "weapon " : "ammo ";
+            out += std::format("slot {}: {} | {} | {:08X}\n", slots, on && *on ? on : "(no name)", Qualified(o), o->GetFormID());
+            n++;
+        }
+        out += std::format("{} equipped items\n\n", n);
+        spdlog::info("{}", out);
+        auto base = SkseDir();
+        if (!base.empty()) {
+            auto dir = base / "DirectorModeRecordings" / "EquipmentReports";
+            std::error_code ec;
+            std::filesystem::create_directories(dir, ec);
+            std::ofstream f(dir / "equipment_report.txt", std::ios::out | std::ios::app);
+            f << out;
+        }
+        RE::DebugNotification(std::format("Director: equipment report written ({} items)", n).c_str());
+    }
     void DumpSkin(const char* why) {
         auto player = RE::PlayerCharacter::GetSingleton();
         if (!player || !player->Is3DLoaded()) return;
@@ -1794,7 +1836,7 @@ namespace {
         const auto stem = StemFor(g_baseStamp, g_sessionPrefix, g_sessionName);
         std::ofstream out(g_sessionDir / (stem + ".log"), std::ios::binary | std::ios::trunc);
         if (!out) return;
-        out << "Director Mode: Recorder build 23 - log for recording " << stem << "\n"
+        out << "Director Mode: Recorder build 24 - log for recording " << stem << "\n"
             << "Game " << REL::Module::get().version().string() << ", parts so far: " << g_segment << "\n"
             << "Only the log lines written since this recording started (everything else is in DirectorMode_Recorder.log).\n"
             << "----------------------------------------------------------------\n"
@@ -1986,7 +2028,7 @@ namespace {
     void __stdcall RenderSettings() {
         using namespace ImGuiMCP;
         bool changed = false;
-        Text("Director Mode: Recorder build 23");
+        Text("Director Mode: Recorder build 24");
         Separator();
         if (g_capture > 0) {
             int code = 0;
@@ -2068,6 +2110,11 @@ namespace {
         }
         SeparatorText("Detail");
         changed |= Checkbox("Scene actors get bones every sample (smooth physics)", &g_cfg.sceneFullRate);
+        SeparatorText("Debug: equipment report");
+        if (Button("Report what I am wearing")) SKSE::GetTaskInterface()->AddTask([] { DumpEquipment(false); });
+        SameLine();
+        if (Button("Report actor under crosshair")) SKSE::GetTaskInterface()->AddTask([] { DumpEquipment(true); });
+        Text("Lists slot, item name and form id for what is worn (no inventory search). File: SKSE\\DirectorModeRecordings\\EquipmentReports\\equipment_report.txt (newest at the bottom).");
         SeparatorText("Skin shine investigation");
         changed |= Checkbox("Dump the player's skin shaders at recording start, scene start and scene end", &g_cfg.skinAuto);
         if (Button("Dump skin shaders now")) SKSE::GetTaskInterface()->AddTask([] { DumpSkin("manual"); });
@@ -2167,7 +2214,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
     SKSE::Init(skse);
     SetupLog();
 
-    spdlog::info("Director Mode: Recorder loaded (build 23: build number at top of menu; build 22: look events with worn gear, sex, weight and height per actor; build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
+    spdlog::info("Director Mode: Recorder loaded (build 24: debug equipment report; build 23: build number at top of menu; build 22: look events with worn gear, sex, weight and height per actor; build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
     spdlog::info("Game version: {}", REL::Module::get().version().string());
     CheckForUnfinishedRecording();
     {

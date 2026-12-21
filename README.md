@@ -2,15 +2,19 @@
 
 SKSE plugin that records camera, actors, bones, faces and scene events to compact `.dmz` files (one folder per recording) for Director Mode: Viewer and Director Mode: Editor. Recording only; runs standalone.
 
-## Existing features (as of build 23)
+## Existing features (as of build 24)
 - Records camera, actors (position, bones, face data), scene (SexLab) events, hits, deaths and environment events; marker zones with overlay.
 - Hotkeys with per-key Shift/Ctrl/Alt: record on/off, place marker, clear markers, scene-move key log, skin dump.
 - Skin change watcher and skin dump reports; still corpses stop writing bones; scene sex log.
+- Debug equipment report (build 24): buttons in the settings panel list slot, item name and form id of what the player (or the actor under the crosshair) is wearing.
 - Settings panel in the SKSE Menu Framework.
 - Writes `.dmz` directly (about 80x smaller than `.jsonl`), saved in blocks about every 10 s so a crash loses at most 10 s.
 - One folder per recording under `SKSE\DirectorModeRecordings`, holding all parts and a `.log` with only that recording's log lines. Renaming the folder is the easy way to rename a recording; NamePrevRec renames folder, parts and log together.
 
 ## Version history
+### Build 24
+- New debug section "equipment report": two buttons (me / actor under crosshair) write slot, item name, plugin-qualified id and form id for every worn armour slot plus both hands to `SKSE\DirectorModeRecordings\EquipmentReports\equipment_report.txt` and the log. Done in the plugin itself (no Papyrus script or ESP needed), using the same worn-armour lookup, so no inventory search.
+
 ### Build 23
 - The menu panel now shows "Director Mode: Recorder build 23" at the top, like the Editor.
 
