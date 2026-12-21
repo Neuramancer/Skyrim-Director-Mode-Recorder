@@ -2,7 +2,7 @@
 
 SKSE plugin that records camera, actors, bones, faces and scene events to compact `.dmz` files (one folder per recording) for Director Mode: Viewer and Director Mode: Editor. Recording only; runs standalone.
 
-## Existing features (as of build 25)
+## Existing features (as of build 26)
 - Records camera, actors (position, bones, face data), scene (SexLab) events, hits, deaths and environment events; marker zones with overlay.
 - Hotkeys with per-key Shift/Ctrl/Alt: record on/off, place marker, clear markers, scene-move key log, skin dump.
 - Skin change watcher and skin dump reports; still corpses stop writing bones; scene sex log.
@@ -12,6 +12,10 @@ SKSE plugin that records camera, actors, bones, faces and scene events to compac
 - One folder per recording under `SKSE\DirectorModeRecordings`, holding all parts and a `.log` with only that recording's log lines. Renaming the folder is the easy way to rename a recording; NamePrevRec renames folder, parts and log together.
 
 ## Version history
+### Build 26
+- Shift+R (and the other hotkeys) stopped working after Editor playback. The Recorder now reads Shift/Ctrl/Alt straight from the keyboard instead of from its own tracked copy, which could get stuck when another plugin took over input.
+- The log now says why a record-key press was ignored ("Record key pressed: mods now ... blocked by menu/pause ...").
+
 ### Build 25
 - Fixed: with Caps Lock on, the menu text boxes behaved as if Shift were held (typing 2 gave #). Caps Lock no longer acts as Shift there; real Shift still works. US keyboard layout assumed for the digit row and punctuation.
 
