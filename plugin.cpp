@@ -1836,7 +1836,7 @@ namespace {
         const auto stem = StemFor(g_baseStamp, g_sessionPrefix, g_sessionName);
         std::ofstream out(g_sessionDir / (stem + ".log"), std::ios::binary | std::ios::trunc);
         if (!out) return;
-        out << "Director Mode: Recorder build 24 - log for recording " << stem << "\n"
+        out << "Director Mode: Recorder build 25 - log for recording " << stem << "\n"
             << "Game " << REL::Module::get().version().string() << ", parts so far: " << g_segment << "\n"
             << "Only the log lines written since this recording started (everything else is in DirectorMode_Recorder.log).\n"
             << "----------------------------------------------------------------\n"
@@ -2025,10 +2025,26 @@ namespace {
     };
 
     // ---- settings panel (SKSE Menu Framework, Mod Control Panel)
+    // Caps Lock was being read as Shift by the menu's text boxes (2 came out as #). Put the digit row and punctuation back (US layout).
+    int CapsFixFilter(ImGuiMCP::ImGuiInputTextCallbackData* d) {
+        if (d->EventFlag != ImGuiMCP::ImGuiInputTextFlags_CallbackCharFilter) return 0;
+        const bool caps = (GetKeyState(VK_CAPITAL) & 1) != 0;
+        if (!caps) return 0;
+        const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+        static const char* un = "1234567890-=[];',./`\\";
+        static const char* sh = "!@#$%^&*()_+{}:\"<>?~|";
+        const unsigned c = d->EventChar;
+        if (c > 127) return 0;
+        for (int i = 0; un[i] && sh[i]; i++) {
+            if (!shift && c == (unsigned)(unsigned char)sh[i]) { d->EventChar = (ImGuiMCP::ImWchar)un[i]; return 0; }
+            if (shift && c == (unsigned)(unsigned char)un[i]) { d->EventChar = (ImGuiMCP::ImWchar)sh[i]; return 0; }
+        }
+        return 0;
+    }
     void __stdcall RenderSettings() {
         using namespace ImGuiMCP;
         bool changed = false;
-        Text("Director Mode: Recorder build 24");
+        Text("Director Mode: Recorder build 25");
         Separator();
         if (g_capture > 0) {
             int code = 0;
@@ -2055,8 +2071,8 @@ namespace {
                 std::snprintf(prefixBuf, sizeof prefixBuf, "%s", g_prefix.c_str());
                 std::snprintf(nextBuf, sizeof nextBuf, "%s", g_nextName.c_str());
             }
-            InputText("Name prefix (stays)", prefixBuf, sizeof prefixBuf);
-            InputText("Recording name (stays until changed)", nextBuf, sizeof nextBuf);
+            InputText("Name prefix (stays)", prefixBuf, sizeof prefixBuf, ImGuiMCP::ImGuiInputTextFlags_CallbackCharFilter, CapsFixFilter);
+            InputText("Recording name (stays until changed)", nextBuf, sizeof nextBuf, ImGuiMCP::ImGuiInputTextFlags_CallbackCharFilter, CapsFixFilter);
             if (Button("Apply names")) {
                 std::lock_guard lock(g_mutex);
                 g_prefix = Sanitize(prefixBuf);
@@ -2065,7 +2081,7 @@ namespace {
                 WriteNamingFile();
                 Say("Director: names set");
             }
-            InputText("New name for the last recording", prevBuf, sizeof prevBuf);
+            InputText("New name for the last recording", prevBuf, sizeof prevBuf, ImGuiMCP::ImGuiInputTextFlags_CallbackCharFilter, CapsFixFilter);
             if (Button("Rename last recording")) {
                 if (g_recording.load()) {
                     std::lock_guard lock(g_mutex);
@@ -2214,7 +2230,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
     SKSE::Init(skse);
     SetupLog();
 
-    spdlog::info("Director Mode: Recorder loaded (build 24: debug equipment report; build 23: build number at top of menu; build 22: look events with worn gear, sex, weight and height per actor; build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
+    spdlog::info("Director Mode: Recorder loaded (build 25: Caps Lock no longer acts as Shift in text boxes; build 24: debug equipment report; build 23: build number at top of menu; build 22: look events with worn gear, sex, weight and height per actor; build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
     spdlog::info("Game version: {}", REL::Module::get().version().string());
     CheckForUnfinishedRecording();
     {
