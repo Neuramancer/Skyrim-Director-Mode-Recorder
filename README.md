@@ -51,3 +51,4 @@ SKSE plugin that records camera, actors, bones, faces and scene events to compac
 - Still corpses stop writing bones; scene sex log. (Earlier builds: modifier hotkeys, key capture fix, skin watcher.)
 ### Planned
 - Scene metadata recording; voice-line log.
+
