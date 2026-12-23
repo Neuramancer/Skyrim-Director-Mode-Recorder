@@ -906,6 +906,16 @@ namespace {
                            ms, a->GetFormID(), base ? (int)base->GetSex() : -1, base ? base->weight : 0.f, base ? base->height : 1.f,
                            Escape(Qualified(outfit).c_str()), worn);
     }
+    void StopRecording();
+    // Recorder and Editor share named events so a recording and a playback never run at the same time.
+    HANDLE SharedEv(const char* name) {   // kept open for the life of the game: a named event vanishes when its last handle closes
+        static std::mutex mx; static std::map<std::string, HANDLE> hs;
+        std::lock_guard<std::mutex> lk(mx);
+        auto it = hs.find(name); if (it != hs.end()) return it->second;
+        HANDLE h = CreateEventA(nullptr, TRUE, FALSE, name); hs[name] = h; return h;
+    }
+    bool EvIsSet(const char* name) { HANDLE h = SharedEv(name); return h && WaitForSingleObject(h, 0) == WAIT_OBJECT_0; }
+    void EvSet(const char* name, bool on) { HANDLE h = SharedEv(name); if (!h) return; if (on) SetEvent(h); else ResetEvent(h); }
     float g_lastCamSent = 0;
 
     // Runs on the game thread.
@@ -1171,15 +1181,6 @@ namespace {
 
     void StopRecording();
     void StartRecording(bool continued);
-    // Recorder and Editor share named events so a recording and a playback never run at the same time.
-    HANDLE SharedEv(const char* name) {   // kept open for the life of the game: a named event vanishes when its last handle closes
-        static std::mutex mx; static std::map<std::string, HANDLE> hs;
-        std::lock_guard<std::mutex> lk(mx);
-        auto it = hs.find(name); if (it != hs.end()) return it->second;
-        HANDLE h = CreateEventA(nullptr, TRUE, FALSE, name); hs[name] = h; return h;
-    }
-    bool EvIsSet(const char* name) { HANDLE h = SharedEv(name); return h && WaitForSingleObject(h, 0) == WAIT_OBJECT_0; }
-    void EvSet(const char* name, bool on) { HANDLE h = SharedEv(name); if (!h) return; if (on) SetEvent(h); else ResetEvent(h); }
 
     // ---------------------------------------------------------------- events
     std::int64_t NowMs() {
