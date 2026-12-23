@@ -1859,7 +1859,7 @@ namespace {
         const auto stem = StemFor(g_baseStamp, g_sessionPrefix, g_sessionName);
         std::ofstream out(g_sessionDir / (stem + ".log"), std::ios::binary | std::ios::trunc);
         if (!out) return;
-        out << "Director Mode: Recorder build 28 - log for recording " << stem << "\n"
+        out << "Director Mode: Recorder build 29 - log for recording " << stem << "\n"
             << "Game " << REL::Module::get().version().string() << ", parts so far: " << g_segment << "\n"
             << "Only the log lines written since this recording started (everything else is in DirectorMode_Recorder.log).\n"
             << "----------------------------------------------------------------\n"
@@ -2074,7 +2074,7 @@ namespace {
     void __stdcall RenderSettings() {
         using namespace ImGuiMCP;
         bool changed = false;
-        Text("Director Mode: Recorder build 28");
+        Text("Director Mode: Recorder build 29");
         Separator();
         if (g_capture > 0) {
             int code = 0;
@@ -2210,6 +2210,12 @@ namespace {
 
         RE::BSEventNotifyControl ProcessEvent(RE::InputEvent* const* events,
                                               RE::BSTEventSource<RE::InputEvent*>*) override {
+            // Commands from the Editor's radial menu (it replaces the keyboard shortcuts when the Editor 0.24+ is installed)
+            if (EvIsSet("DirectorMode_Cmd_Record")) { EvSet("DirectorMode_Cmd_Record", false); Toggle(); }
+            if (EvIsSet("DirectorMode_Cmd_Marker")) { EvSet("DirectorMode_Cmd_Marker", false); PlaceMarker(); }
+            if (EvIsSet("DirectorMode_Cmd_ClearMarkers")) { EvSet("DirectorMode_Cmd_ClearMarkers", false); ClearMarkers(); }
+            if (EvIsSet("DirectorMode_Cmd_Skin")) { EvSet("DirectorMode_Cmd_Skin", false); DumpSkin("radial menu"); }
+            const bool radial = EvIsSet("DirectorMode_RadialOwner");   // the radial menu owns the shortcuts: the old keys do nothing
             if (!events) return RE::BSEventNotifyControl::kContinue;
             for (auto e = *events; e; e = e->next) {
                 if (e->eventType != RE::INPUT_EVENT_TYPE::kButton) continue;
@@ -2231,6 +2237,7 @@ namespace {
                 }
                 if (!b->IsDown()) continue;
                 if (g_capture != 0) continue;  // the settings panel is reading the keyboard itself
+                if (radial) continue;
                 const int mods = HeldMods();   // read the real keys; the tracked copy (g_shift...) could get stuck after other plugins took over input
                 if (g_recording.load() && code == std::uint32_t(g_cfg.moveLogKey)) {
                     WriteEventLine(std::format("{{\"ev\":\"key\",\"t\":{},\"code\":{},\"name\":\"{}\"}}\n", NowMs(), code, KeyName((int)code)));
@@ -2263,7 +2270,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
     SKSE::Init(skse);
     SetupLog();
 
-    spdlog::info("Director Mode: Recorder loaded (build 28: recording and Editor playback exclude each other; build 27: actors' gear is written again at every zone change; build 26: hotkey modifiers read from the real keyboard, record-key diagnostics; build 25: Caps Lock no longer acts as Shift in text boxes; build 24: debug equipment report; build 23: build number at top of menu; build 22: look events with worn gear, sex, weight and height per actor; build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
+    spdlog::info("Director Mode: Recorder loaded (build 29: commands from the Editor's radial menu, old shortcuts off when it is installed; build 28: recording and Editor playback exclude each other; build 27: actors' gear is written again at every zone change; build 26: hotkey modifiers read from the real keyboard, record-key diagnostics; build 25: Caps Lock no longer acts as Shift in text boxes; build 24: debug equipment report; build 23: build number at top of menu; build 22: look events with worn gear, sex, weight and height per actor; build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
     spdlog::info("Game version: {}", REL::Module::get().version().string());
     CheckForUnfinishedRecording();
     {
