@@ -8,6 +8,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -909,6 +910,11 @@ namespace {
 
     // Runs on the game thread.
     void WriteSample() {
+        if (g_recording.load() && EvIsSet("DirectorMode_StopRecordingReq")) {   // the Editor wants to play: stop (next frame, outside the lock)
+            EvSet("DirectorMode_StopRecordingReq", false);
+            SKSE::GetTaskInterface()->AddTask([] { if (g_recording.load()) StopRecording(); });
+            return;
+        }
         std::lock_guard lock(g_mutex);
         if (!g_recording.load() || !g_out.IsOpen()) return;
 
@@ -1165,6 +1171,15 @@ namespace {
 
     void StopRecording();
     void StartRecording(bool continued);
+    // Recorder and Editor share named events so a recording and a playback never run at the same time.
+    HANDLE SharedEv(const char* name) {   // kept open for the life of the game: a named event vanishes when its last handle closes
+        static std::mutex mx; static std::map<std::string, HANDLE> hs;
+        std::lock_guard<std::mutex> lk(mx);
+        auto it = hs.find(name); if (it != hs.end()) return it->second;
+        HANDLE h = CreateEventA(nullptr, TRUE, FALSE, name); hs[name] = h; return h;
+    }
+    bool EvIsSet(const char* name) { HANDLE h = SharedEv(name); return h && WaitForSingleObject(h, 0) == WAIT_OBJECT_0; }
+    void EvSet(const char* name, bool on) { HANDLE h = SharedEv(name); if (!h) return; if (on) SetEvent(h); else ResetEvent(h); }
 
     // ---------------------------------------------------------------- events
     std::int64_t NowMs() {
@@ -1843,7 +1858,7 @@ namespace {
         const auto stem = StemFor(g_baseStamp, g_sessionPrefix, g_sessionName);
         std::ofstream out(g_sessionDir / (stem + ".log"), std::ios::binary | std::ios::trunc);
         if (!out) return;
-        out << "Director Mode: Recorder build 27 - log for recording " << stem << "\n"
+        out << "Director Mode: Recorder build 28 - log for recording " << stem << "\n"
             << "Game " << REL::Module::get().version().string() << ", parts so far: " << g_segment << "\n"
             << "Only the log lines written since this recording started (everything else is in DirectorMode_Recorder.log).\n"
             << "----------------------------------------------------------------\n"
@@ -1851,6 +1866,11 @@ namespace {
     }
 
     void StartRecording(bool continued) {
+        if (!continued && EvIsSet("DirectorMode_PlaybackActive")) {   // an Editor playback is running: stop it, then the user presses record again
+            EvSet("DirectorMode_StopPlaybackReq", true);
+            RE::DebugNotification("Director: stopping the playback first. Press record again.");
+            return;
+        }
         auto base = SkseDir();
         if (base.empty()) return;
         auto dir = base / "DirectorModeRecordings";
@@ -1921,6 +1941,7 @@ namespace {
         }
 
         g_recording.store(true);
+        EvSet("DirectorMode_RecordingActive", true);
         WriteMarkerSnapshot();
         {
             std::lock_guard l(g_sceneMutex);
@@ -1935,6 +1956,7 @@ namespace {
 
     void StopRecording() {
         g_recording.store(false);
+        EvSet("DirectorMode_RecordingActive", false);
         if (g_thread.joinable()) g_thread.join();
         {
             std::lock_guard lock(g_mutex);
@@ -2051,7 +2073,7 @@ namespace {
     void __stdcall RenderSettings() {
         using namespace ImGuiMCP;
         bool changed = false;
-        Text("Director Mode: Recorder build 27");
+        Text("Director Mode: Recorder build 28");
         Separator();
         if (g_capture > 0) {
             int code = 0;
@@ -2240,7 +2262,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
     SKSE::Init(skse);
     SetupLog();
 
-    spdlog::info("Director Mode: Recorder loaded (build 27: actors' gear is written again at every zone change; build 26: hotkey modifiers read from the real keyboard, record-key diagnostics; build 25: Caps Lock no longer acts as Shift in text boxes; build 24: debug equipment report; build 23: build number at top of menu; build 22: look events with worn gear, sex, weight and height per actor; build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
+    spdlog::info("Director Mode: Recorder loaded (build 28: recording and Editor playback exclude each other; build 27: actors' gear is written again at every zone change; build 26: hotkey modifiers read from the real keyboard, record-key diagnostics; build 25: Caps Lock no longer acts as Shift in text boxes; build 24: debug equipment report; build 23: build number at top of menu; build 22: look events with worn gear, sex, weight and height per actor; build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
     spdlog::info("Game version: {}", REL::Module::get().version().string());
     CheckForUnfinishedRecording();
     {
