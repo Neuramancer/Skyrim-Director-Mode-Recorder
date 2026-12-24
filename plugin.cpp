@@ -1,3 +1,4 @@
+#include <cctype>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -169,8 +170,15 @@ namespace {
             if (!s.empty()) s += "_";
             s += part;
         };
-        add(prefix);
-        add(name);
+        // defaults so every file says which versions made it: prefix = this Recorder build, name = installed Editor version
+        add(prefix.empty() ? std::string("Recorder_build_30") : prefix);
+        std::string nm = name;
+        if (nm.empty()) {
+            auto vf = SkseDir() / "DirectorMode_Editor" / "version.txt";
+            std::ifstream in(vf);
+            std::string v; if (in && std::getline(in, v)) { v.erase(std::remove_if(v.begin(), v.end(), [](unsigned char c) { return !(std::isalnum(c) || c == '.' || c == '_' || c == '-'); }), v.end()); if (!v.empty()) nm = "Editor_" + v; }
+        }
+        add(nm);
         add("rec_" + stamp);
         return s;
     }
@@ -2280,7 +2288,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
     SKSE::Init(skse);
     SetupLog();
 
-    spdlog::info("Director Mode: Recorder loaded (build 30: a stale playback flag no longer blocks recording; build 29: commands from the Editor's radial menu, old shortcuts off when it is installed; build 28: recording and Editor playback exclude each other; build 27: actors' gear is written again at every zone change; build 26: hotkey modifiers read from the real keyboard, record-key diagnostics; build 25: Caps Lock no longer acts as Shift in text boxes; build 24: debug equipment report; build 23: build number at top of menu; build 22: look events with worn gear, sex, weight and height per actor; build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
+    spdlog::info("Director Mode: Recorder loaded (build 30: file names default to Recorder_build_30 + Editor_<version>; a stale playback flag no longer blocks recording; build 29: commands from the Editor's radial menu, old shortcuts off when it is installed; build 28: recording and Editor playback exclude each other; build 27: actors' gear is written again at every zone change; build 26: hotkey modifiers read from the real keyboard, record-key diagnostics; build 25: Caps Lock no longer acts as Shift in text boxes; build 24: debug equipment report; build 23: build number at top of menu; build 22: look events with worn gear, sex, weight and height per actor; build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
     spdlog::info("Game version: {}", REL::Module::get().version().string());
     CheckForUnfinishedRecording();
     {
