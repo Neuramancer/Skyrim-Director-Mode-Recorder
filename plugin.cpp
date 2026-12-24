@@ -1859,7 +1859,7 @@ namespace {
         const auto stem = StemFor(g_baseStamp, g_sessionPrefix, g_sessionName);
         std::ofstream out(g_sessionDir / (stem + ".log"), std::ios::binary | std::ios::trunc);
         if (!out) return;
-        out << "Director Mode: Recorder build 29 - log for recording " << stem << "\n"
+        out << "Director Mode: Recorder build 30 - log for recording " << stem << "\n"
             << "Game " << REL::Module::get().version().string() << ", parts so far: " << g_segment << "\n"
             << "Only the log lines written since this recording started (everything else is in DirectorMode_Recorder.log).\n"
             << "----------------------------------------------------------------\n"
@@ -1868,9 +1868,19 @@ namespace {
 
     void StartRecording(bool continued) {
         if (!continued && EvIsSet("DirectorMode_PlaybackActive")) {   // an Editor playback is running: stop it, then the user presses record again
-            EvSet("DirectorMode_StopPlaybackReq", true);
-            RE::DebugNotification("Director: stopping the playback first. Press record again.");
-            return;
+            static std::chrono::steady_clock::time_point askedAt{};
+            const auto nowT = std::chrono::steady_clock::now();
+            if (askedAt != std::chrono::steady_clock::time_point{} && nowT - askedAt > std::chrono::seconds(3)) {
+                // the Editor did not answer within 3 s: the flag is stale (left over), so clear it and record
+                EvSet("DirectorMode_PlaybackActive", false); EvSet("DirectorMode_StopPlaybackReq", false);
+                askedAt = std::chrono::steady_clock::time_point{};
+                spdlog::info("Stale DirectorMode_PlaybackActive flag cleared");
+            } else {
+                askedAt = nowT;
+                EvSet("DirectorMode_StopPlaybackReq", true);
+                RE::DebugNotification("Director: stopping the playback first. Press record again.");
+                return;
+            }
         }
         auto base = SkseDir();
         if (base.empty()) return;
@@ -2074,7 +2084,7 @@ namespace {
     void __stdcall RenderSettings() {
         using namespace ImGuiMCP;
         bool changed = false;
-        Text("Director Mode: Recorder build 29");
+        Text("Director Mode: Recorder build 30");
         Separator();
         if (g_capture > 0) {
             int code = 0;
@@ -2270,7 +2280,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
     SKSE::Init(skse);
     SetupLog();
 
-    spdlog::info("Director Mode: Recorder loaded (build 29: commands from the Editor's radial menu, old shortcuts off when it is installed; build 28: recording and Editor playback exclude each other; build 27: actors' gear is written again at every zone change; build 26: hotkey modifiers read from the real keyboard, record-key diagnostics; build 25: Caps Lock no longer acts as Shift in text boxes; build 24: debug equipment report; build 23: build number at top of menu; build 22: look events with worn gear, sex, weight and height per actor; build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
+    spdlog::info("Director Mode: Recorder loaded (build 30: a stale playback flag no longer blocks recording; build 29: commands from the Editor's radial menu, old shortcuts off when it is installed; build 28: recording and Editor playback exclude each other; build 27: actors' gear is written again at every zone change; build 26: hotkey modifiers read from the real keyboard, record-key diagnostics; build 25: Caps Lock no longer acts as Shift in text boxes; build 24: debug equipment report; build 23: build number at top of menu; build 22: look events with worn gear, sex, weight and height per actor; build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
     spdlog::info("Game version: {}", REL::Module::get().version().string());
     CheckForUnfinishedRecording();
     {

@@ -2,7 +2,7 @@
 
 SKSE plugin that records camera, actors, bones, faces and scene events to compact `.dmz` files (one folder per recording) for Director Mode: Viewer and Director Mode: Editor. Recording only; runs standalone.
 
-## Existing features (as of build 29)
+## Existing features (as of build 30)
 - Never records while the Editor plays back (shared signal with Director Mode: Editor 0.23+).
 - Records camera, actors (position, bones, face data), scene (SexLab) events, hits, deaths and environment events; marker zones with overlay.
 - Hotkeys with per-key Shift/Ctrl/Alt: record on/off, place marker, clear markers, scene-move key log, skin dump.
@@ -13,6 +13,9 @@ SKSE plugin that records camera, actors, bones, faces and scene events to compac
 - One folder per recording under `SKSE\DirectorModeRecordings`, holding all parts and a `.log` with only that recording's log lines. Renaming the folder is the easy way to rename a recording; NamePrevRec renames folder, parts and log together.
 
 ## Version history
+### Build 30
+- A leftover "playback running" flag from the Editor no longer blocks recording: if the Editor does not answer the stop request within 3 s the flag is cleared and recording starts.
+
 ### Build 29
 - Takes commands (record, marker, clear markers, skin dump) from the radial menu of Director Mode: Editor 0.24. When the Editor is installed the old keyboard shortcuts are switched off; without it they work as before.
 
