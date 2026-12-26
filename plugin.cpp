@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 #include <unordered_set>
@@ -166,7 +167,7 @@ namespace {
     // Names the plugin made itself in older builds (Recorder_build_29, Editor_build_.24 ...) are treated as "automatic" so they follow the real versions
     bool LooksAutoPrefix(const std::string& p) { return p.rfind("Recorder_build_", 0) == 0; }
     bool LooksAutoName(const std::string& n) { return n.rfind("Editor_", 0) == 0; }
-    std::string AutoPrefix() { return "Recorder_build_32"; }
+    std::string AutoPrefix() { return "Recorder_build_33"; }
     std::string AutoName() {
         std::ifstream in(SkseDir() / "DirectorMode_Editor" / "version.txt");
         std::string v; if (in && std::getline(in, v)) { v.erase(std::remove_if(v.begin(), v.end(), [](unsigned char c) { return !(std::isalnum(c) || c == '.' || c == '_' || c == '-'); }), v.end()); if (!v.empty()) return "Editor_" + v; }
@@ -917,9 +918,10 @@ namespace {
         if (ms - g_propScan >= 1000) {
             g_propScan = ms;
             std::vector<RE::TESObjectREFR*> found;
-            if (auto tes = RE::TES::GetSingleton()) {
-                tes->ForEachReferenceInRange(player, 1500.0f, [&](RE::TESObjectREFR& rr) {
-                    RE::TESObjectREFR* r = &rr;
+            if (auto cell = player->GetParentCell()) {   // the cell's own list: the world-wide search crashed inside interiors
+                cell->ForEachReferenceInRange(pp, 1500.0f, [&](auto&& rr) {
+                    RE::TESObjectREFR* r = nullptr;
+                    if constexpr (std::is_pointer_v<std::remove_reference_t<decltype(rr)>>) r = rr; else r = &rr;
                     if (!r || found.size() >= 40) return RE::BSContainer::ForEachResult::kContinue;
                     if (r == player || r->As<RE::Actor>() || r->IsDisabled() || !r->Get3D()) return RE::BSContainer::ForEachResult::kContinue;
                     auto* base = r->GetBaseObject(); if (!base) return RE::BSContainer::ForEachResult::kContinue;
@@ -1958,7 +1960,7 @@ namespace {
         const auto stem = StemFor(g_baseStamp, g_sessionPrefix, g_sessionName);
         std::ofstream out(g_sessionDir / (stem + ".log"), std::ios::binary | std::ios::trunc);
         if (!out) return;
-        out << "Director Mode: Recorder build 32 - log for recording " << stem << "\n"
+        out << "Director Mode: Recorder build 33 - log for recording " << stem << "\n"
             << "Game " << REL::Module::get().version().string() << ", parts so far: " << g_segment << "\n"
             << "Only the log lines written since this recording started (everything else is in DirectorMode_Recorder.log).\n"
             << "----------------------------------------------------------------\n"
@@ -2183,7 +2185,7 @@ namespace {
     void __stdcall RenderSettings() {
         using namespace ImGuiMCP;
         bool changed = false;
-        Text("Director Mode: Recorder build 32");
+        Text("Director Mode: Recorder build 33");
         Separator();
         if (g_capture > 0) {
             int code = 0;
@@ -2388,7 +2390,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
     SKSE::Init(skse);
     SetupLog();
 
-    spdlog::info("Director Mode: Recorder loaded (build 32: scene props (objects that are not actors) are recorded as prop lines; build 31: stale automatic names normalised, Reset to automatic button; build 30: file names default to Recorder_build_30 + Editor_<version>; a stale playback flag no longer blocks recording; build 29: commands from the Editor's radial menu, old shortcuts off when it is installed; build 28: recording and Editor playback exclude each other; build 27: actors' gear is written again at every zone change; build 26: hotkey modifiers read from the real keyboard, record-key diagnostics; build 25: Caps Lock no longer acts as Shift in text boxes; build 24: debug equipment report; build 23: build number at top of menu; build 22: look events with worn gear, sex, weight and height per actor; build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
+    spdlog::info("Director Mode: Recorder loaded (build 33: prop search uses the cell list (fixes a crash in interiors); build 32: scene props (objects that are not actors) are recorded as prop lines; build 31: stale automatic names normalised, Reset to automatic button; build 30: file names default to Recorder_build_30 + Editor_<version>; a stale playback flag no longer blocks recording; build 29: commands from the Editor's radial menu, old shortcuts off when it is installed; build 28: recording and Editor playback exclude each other; build 27: actors' gear is written again at every zone change; build 26: hotkey modifiers read from the real keyboard, record-key diagnostics; build 25: Caps Lock no longer acts as Shift in text boxes; build 24: debug equipment report; build 23: build number at top of menu; build 22: look events with worn gear, sex, weight and height per actor; build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
     spdlog::info("Game version: {}", REL::Module::get().version().string());
     CheckForUnfinishedRecording();
     {

@@ -13,6 +13,9 @@ SKSE plugin that records camera, actors, bones, faces and scene events to compac
 - One folder per recording under `SKSE\DirectorModeRecordings`, holding all parts and a `.log` with only that recording's log lines. Renaming the folder is the easy way to rename a recording; NamePrevRec renames folder, parts and log together.
 
 ## Version history
+### Build 33
+- Fix: starting a recording crashed the game inside interiors (the prop search used the world-wide reference search). It now searches the player's own cell.
+
 ### Build 32
 - Scene props: objects near you that are not actors (anything spawned, plus furniture and activators within about 4 m) are written as `propdef` (once: base form, name, node names) and `prop` (about 10 times a second: position, rotation, scale; node poses 3 times a second) lines. Log lines "Prop: ..." tell what was found. The build number at the top of the menu is now correct.
 
