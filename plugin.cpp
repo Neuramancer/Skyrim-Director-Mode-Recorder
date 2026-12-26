@@ -918,7 +918,8 @@ namespace {
             g_propScan = ms;
             std::vector<RE::TESObjectREFR*> found;
             if (auto tes = RE::TES::GetSingleton()) {
-                tes->ForEachReferenceInRange(player, 1500.0f, [&](RE::TESObjectREFR* r) {
+                tes->ForEachReferenceInRange(player, 1500.0f, [&](RE::TESObjectREFR& rr) {
+                    RE::TESObjectREFR* r = &rr;
                     if (!r || found.size() >= 40) return RE::BSContainer::ForEachResult::kContinue;
                     if (r == player || r->As<RE::Actor>() || r->IsDisabled() || !r->Get3D()) return RE::BSContainer::ForEachResult::kContinue;
                     auto* base = r->GetBaseObject(); if (!base) return RE::BSContainer::ForEachResult::kContinue;
