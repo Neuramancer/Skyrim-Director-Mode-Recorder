@@ -13,6 +13,9 @@ SKSE plugin that records camera, actors, bones, faces and scene events to compac
 - One folder per recording under `SKSE\DirectorModeRecordings`, holding all parts and a `.log` with only that recording's log lines. Renaming the folder is the easy way to rename a recording; NamePrevRec renames folder, parts and log together.
 
 ## Version history
+### Build 31
+- Recording names: old automatic values saved by earlier builds (`Recorder_build_29`, `Editor_build_.24`) are now recognised and replaced by the real Recorder build and Editor version. The menu shows the effective names, a line with the automatic names, and a "Reset to automatic" button. The fields stay editable; your own text still wins.
+
 ### Build 30
 - Default recording names: prefix = this Recorder build, name = the installed Editor version (read from the Editor's `version.txt`), e.g. `Recorder_build_30_Editor_0.25.2_rec_20261224_141000`. Your own prefix / name still win when set.
 - A leftover "playback running" flag from the Editor no longer blocks recording: if the Editor does not answer the stop request within 3 s the flag is cleared and recording starts.

@@ -163,7 +163,19 @@ namespace {
         return s;
     }
 
-    std::string StemFor(const std::string& stamp, const std::string& prefix, const std::string& name) {
+    // Names the plugin made itself in older builds (Recorder_build_29, Editor_build_.24 ...) are treated as "automatic" so they follow the real versions
+    bool LooksAutoPrefix(const std::string& p) { return p.rfind("Recorder_build_", 0) == 0; }
+    bool LooksAutoName(const std::string& n) { return n.rfind("Editor_", 0) == 0; }
+    std::string AutoPrefix() { return "Recorder_build_31"; }
+    std::string AutoName() {
+        std::ifstream in(SkseDir() / "DirectorMode_Editor" / "version.txt");
+        std::string v; if (in && std::getline(in, v)) { v.erase(std::remove_if(v.begin(), v.end(), [](unsigned char c) { return !(std::isalnum(c) || c == '.' || c == '_' || c == '-'); }), v.end()); if (!v.empty()) return "Editor_" + v; }
+        return "";
+    }
+
+    std::string StemFor(const std::string& stamp, const std::string& prefix0, const std::string& name0) {
+        const std::string prefix = (prefix0.empty() || LooksAutoPrefix(prefix0)) ? std::string() : prefix0;
+        const std::string name = (name0.empty() || LooksAutoName(name0)) ? std::string() : name0;
         std::string s;
         auto add = [&](const std::string& part) {
             if (part.empty()) return;
@@ -171,13 +183,9 @@ namespace {
             s += part;
         };
         // defaults so every file says which versions made it: prefix = this Recorder build, name = installed Editor version
-        add(prefix.empty() ? std::string("Recorder_build_30") : prefix);
+        add(prefix.empty() ? AutoPrefix() : prefix);
         std::string nm = name;
-        if (nm.empty()) {
-            auto vf = SkseDir() / "DirectorMode_Editor" / "version.txt";
-            std::ifstream in(vf);
-            std::string v; if (in && std::getline(in, v)) { v.erase(std::remove_if(v.begin(), v.end(), [](unsigned char c) { return !(std::isalnum(c) || c == '.' || c == '_' || c == '-'); }), v.end()); if (!v.empty()) nm = "Editor_" + v; }
-        }
+        if (nm.empty()) nm = AutoName();
         add(nm);
         add("rec_" + stamp);
         return s;
@@ -2116,11 +2124,20 @@ namespace {
             static bool init = false;
             if (!init) {
                 init = true;
-                std::snprintf(prefixBuf, sizeof prefixBuf, "%s", g_prefix.c_str());
-                std::snprintf(nextBuf, sizeof nextBuf, "%s", g_nextName.c_str());
+                std::snprintf(prefixBuf, sizeof prefixBuf, "%s", (g_prefix.empty() || LooksAutoPrefix(g_prefix)) ? AutoPrefix().c_str() : g_prefix.c_str());
+                std::snprintf(nextBuf, sizeof nextBuf, "%s", (g_nextName.empty() || LooksAutoName(g_nextName)) ? AutoName().c_str() : g_nextName.c_str());
             }
             InputText("Name prefix (stays)", prefixBuf, sizeof prefixBuf, ImGuiMCP::ImGuiInputTextFlags_CallbackCharFilter, CapsFixFilter);
             InputText("Recording name (stays until changed)", nextBuf, sizeof nextBuf, ImGuiMCP::ImGuiInputTextFlags_CallbackCharFilter, CapsFixFilter);
+            Text("Automatic names: %s_%s", AutoPrefix().c_str(), AutoName().c_str());
+            if (Button("Reset to automatic")) {
+                std::lock_guard lock(g_mutex);
+                g_prefix.clear(); g_nextName.clear(); SavePrefix(); WriteNamingFile();
+                std::snprintf(prefixBuf, sizeof prefixBuf, "%s", AutoPrefix().c_str());
+                std::snprintf(nextBuf, sizeof nextBuf, "%s", AutoName().c_str());
+                Say("Director: names reset to automatic");
+            }
+            SameLine();
             if (Button("Apply names")) {
                 std::lock_guard lock(g_mutex);
                 g_prefix = Sanitize(prefixBuf);
@@ -2288,7 +2305,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
     SKSE::Init(skse);
     SetupLog();
 
-    spdlog::info("Director Mode: Recorder loaded (build 30: file names default to Recorder_build_30 + Editor_<version>; a stale playback flag no longer blocks recording; build 29: commands from the Editor's radial menu, old shortcuts off when it is installed; build 28: recording and Editor playback exclude each other; build 27: actors' gear is written again at every zone change; build 26: hotkey modifiers read from the real keyboard, record-key diagnostics; build 25: Caps Lock no longer acts as Shift in text boxes; build 24: debug equipment report; build 23: build number at top of menu; build 22: look events with worn gear, sex, weight and height per actor; build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
+    spdlog::info("Director Mode: Recorder loaded (build 31: stale automatic names normalised, Reset to automatic button; build 30: file names default to Recorder_build_30 + Editor_<version>; a stale playback flag no longer blocks recording; build 29: commands from the Editor's radial menu, old shortcuts off when it is installed; build 28: recording and Editor playback exclude each other; build 27: actors' gear is written again at every zone change; build 26: hotkey modifiers read from the real keyboard, record-key diagnostics; build 25: Caps Lock no longer acts as Shift in text boxes; build 24: debug equipment report; build 23: build number at top of menu; build 22: look events with worn gear, sex, weight and height per actor; build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
     spdlog::info("Game version: {}", REL::Module::get().version().string());
     CheckForUnfinishedRecording();
     {
