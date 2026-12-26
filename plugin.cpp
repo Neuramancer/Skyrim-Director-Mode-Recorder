@@ -166,7 +166,7 @@ namespace {
     // Names the plugin made itself in older builds (Recorder_build_29, Editor_build_.24 ...) are treated as "automatic" so they follow the real versions
     bool LooksAutoPrefix(const std::string& p) { return p.rfind("Recorder_build_", 0) == 0; }
     bool LooksAutoName(const std::string& n) { return n.rfind("Editor_", 0) == 0; }
-    std::string AutoPrefix() { return "Recorder_build_31"; }
+    std::string AutoPrefix() { return "Recorder_build_32"; }
     std::string AutoName() {
         std::ifstream in(SkseDir() / "DirectorMode_Editor" / "version.txt");
         std::string v; if (in && std::getline(in, v)) { v.erase(std::remove_if(v.begin(), v.end(), [](unsigned char c) { return !(std::isalnum(c) || c == '.' || c == '_' || c == '-'); }), v.end()); if (!v.empty()) return "Editor_" + v; }
@@ -905,6 +905,87 @@ namespace {
         const std::uint32_t local = (id >> 24) == 0xFE ? (id & 0xFFF) : (id & 0xFFFFFF);
         return std::format("{}|{:X}", file->GetFilename(), local);
     }
+
+    // ---- scene props: spawned or animated objects near the player (creatures that are not actors, tentacles, toys, furniture)
+    struct PropInfo { RE::ObjectRefHandle h; std::int64_t lastPos = -1000, lastBone = -1000, lastSeen = 0; std::size_t nBones = 0; };
+    std::map<std::uint32_t, PropInfo> g_props;
+    std::int64_t g_propScan = -100000;
+    std::string RecordProps(std::int64_t ms, RE::PlayerCharacter* player) {
+        std::string out;
+        if (ms < g_propScan) { g_props.clear(); g_propScan = -100000; }
+        const auto pp = player->GetPosition();
+        if (ms - g_propScan >= 1000) {
+            g_propScan = ms;
+            std::vector<RE::TESObjectREFR*> found;
+            if (auto tes = RE::TES::GetSingleton()) {
+                tes->ForEachReferenceInRange(player, 1500.0f, [&](RE::TESObjectREFR* r) {
+                    if (!r || found.size() >= 40) return RE::BSContainer::ForEachResult::kContinue;
+                    if (r == player || r->As<RE::Actor>() || r->IsDisabled() || !r->Get3D()) return RE::BSContainer::ForEachResult::kContinue;
+                    auto* base = r->GetBaseObject(); if (!base) return RE::BSContainer::ForEachResult::kContinue;
+                    const auto ft = base->GetFormType();
+                    const bool dyn = r->GetFormID() >= 0xFF000000;
+                    const bool kind = ft == RE::FormType::Static || ft == RE::FormType::MovableStatic || ft == RE::FormType::Activator ||
+                                      ft == RE::FormType::Furniture || ft == RE::FormType::Misc || ft == RE::FormType::Weapon || ft == RE::FormType::Container ||
+                                      ft == RE::FormType::TalkingActivator;
+                    if (!kind) return RE::BSContainer::ForEachResult::kContinue;
+                    const bool nearby = r->GetPosition().GetDistance(pp) < 450.0f;
+                    if (dyn || ((ft == RE::FormType::Furniture || ft == RE::FormType::Activator) && nearby)) found.push_back(r);
+                    return RE::BSContainer::ForEachResult::kContinue;
+                });
+            }
+            for (auto* r : found) {
+                const auto id = r->GetFormID();
+                auto it = g_props.find(id);
+                if (it != g_props.end()) { it->second.lastSeen = ms; continue; }
+                if (g_props.size() >= 16) break;
+                PropInfo pi; pi.h = r->GetHandle(); pi.lastSeen = ms;
+                std::vector<RE::NiNode*> nodes; CollectNodes(r->Get3D(), nodes);
+                std::string names = "[";
+                bool first = true; std::size_t nn = 0;
+                if (nodes.size() > 1 && nodes.size() <= 160) {
+                    for (auto n : nodes) { const char* nm = n->name.c_str(); if (!nm || !*nm) continue; if (!first) names += ","; first = false; names += "\"" + Escape(nm) + "\""; ++nn; }
+                }
+                names += "]";
+                pi.nBones = nn;
+                auto* base = r->GetBaseObject();
+                out += std::format("{{\"ev\":\"propdef\",\"t\":{},\"id\":{},\"bq\":\"{}\",\"n\":\"{}\",\"ft\":{},\"dyn\":{},\"names\":{}}}\n",
+                                   ms, id, Escape(Qualified(base).c_str()), Escape(base->GetName() ? base->GetName() : ""), static_cast<int>(base->GetFormType()),
+                                   id >= 0xFF000000 ? 1 : 0, names);
+                spdlog::info("Prop: {:08X} {} ({}) base {} type {} nodes {} dynamic {}", id, base->GetName() ? base->GetName() : "?", r->GetName() ? r->GetName() : "", Qualified(base),
+                             static_cast<int>(base->GetFormType()), nodes.size(), id >= 0xFF000000);
+                g_props.emplace(id, std::move(pi));
+            }
+        }
+        for (auto it = g_props.begin(); it != g_props.end();) {
+            auto ref = it->second.h.get();
+            auto* o = ref ? ref->Get3D() : nullptr;
+            if (!ref || !o || ref->IsDisabled() || ref->GetPosition().GetDistance(pp) > 2600.0f || ms - it->second.lastSeen > 6000) { it = g_props.erase(it); continue; }
+            if (ms - it->second.lastPos >= 99) {
+                it->second.lastPos = ms;
+                float q[4]; MatrixToQuat(o->world.rotate, q);
+                const auto& t = o->world.translate;
+                std::string line = std::format("{{\"ev\":\"prop\",\"t\":{},\"id\":{},\"p\":[{:.1f},{:.1f},{:.1f}],\"q\":[{:.4f},{:.4f},{:.4f},{:.4f}],\"s\":{:.3f}",
+                                               ms, it->first, t.x, t.y, t.z, q[0], q[1], q[2], q[3], o->world.scale);
+                if (it->second.nBones > 0 && ms - it->second.lastBone >= 299) {
+                    it->second.lastBone = ms;
+                    std::vector<RE::NiNode*> nodes; CollectNodes(o, nodes);
+                    line += ",\"b\":[";
+                    bool first = true;
+                    for (auto n : nodes) {
+                        const char* nm = n->name.c_str(); if (!nm || !*nm) continue;
+                        float bq[4]; MatrixToQuat(n->local.rotate, bq); const auto& lt = n->local.translate;
+                        if (!first) line += ","; first = false;
+                        line += std::format("[{:.3f},{:.3f},{:.3f},{:.3f},{:.1f},{:.1f},{:.1f},{:.3f}]", bq[0], bq[1], bq[2], bq[3], lt.x, lt.y, lt.z, n->local.scale);
+                    }
+                    line += "]";
+                }
+                line += "}\n";
+                out += line;
+            }
+            ++it;
+        }
+        return out;
+    }
     // "look" event: what an actor wears and its basic body numbers, so the Editor can dress a stand-in copy.
     std::mutex g_lookMx;
     std::unordered_set<std::uint32_t> g_lookDirty;   // actors whose equipment changed since their last look line
@@ -1190,6 +1271,7 @@ namespace {
         }
         line += "]}\n";
         g_out.AddText(skeletonLines);
+        extra += RecordProps(ms, player);
         g_out.AddText(extra);
         g_out.AddText(line);   // the writer saves a finished block every ~10 s, so a crash loses at most that much
         ++g_samples;
@@ -1875,7 +1957,7 @@ namespace {
         const auto stem = StemFor(g_baseStamp, g_sessionPrefix, g_sessionName);
         std::ofstream out(g_sessionDir / (stem + ".log"), std::ios::binary | std::ios::trunc);
         if (!out) return;
-        out << "Director Mode: Recorder build 30 - log for recording " << stem << "\n"
+        out << "Director Mode: Recorder build 32 - log for recording " << stem << "\n"
             << "Game " << REL::Module::get().version().string() << ", parts so far: " << g_segment << "\n"
             << "Only the log lines written since this recording started (everything else is in DirectorMode_Recorder.log).\n"
             << "----------------------------------------------------------------\n"
@@ -2100,7 +2182,7 @@ namespace {
     void __stdcall RenderSettings() {
         using namespace ImGuiMCP;
         bool changed = false;
-        Text("Director Mode: Recorder build 30");
+        Text("Director Mode: Recorder build 32");
         Separator();
         if (g_capture > 0) {
             int code = 0;
@@ -2305,7 +2387,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
     SKSE::Init(skse);
     SetupLog();
 
-    spdlog::info("Director Mode: Recorder loaded (build 31: stale automatic names normalised, Reset to automatic button; build 30: file names default to Recorder_build_30 + Editor_<version>; a stale playback flag no longer blocks recording; build 29: commands from the Editor's radial menu, old shortcuts off when it is installed; build 28: recording and Editor playback exclude each other; build 27: actors' gear is written again at every zone change; build 26: hotkey modifiers read from the real keyboard, record-key diagnostics; build 25: Caps Lock no longer acts as Shift in text boxes; build 24: debug equipment report; build 23: build number at top of menu; build 22: look events with worn gear, sex, weight and height per actor; build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
+    spdlog::info("Director Mode: Recorder loaded (build 32: scene props (objects that are not actors) are recorded as prop lines; build 31: stale automatic names normalised, Reset to automatic button; build 30: file names default to Recorder_build_30 + Editor_<version>; a stale playback flag no longer blocks recording; build 29: commands from the Editor's radial menu, old shortcuts off when it is installed; build 28: recording and Editor playback exclude each other; build 27: actors' gear is written again at every zone change; build 26: hotkey modifiers read from the real keyboard, record-key diagnostics; build 25: Caps Lock no longer acts as Shift in text boxes; build 24: debug equipment report; build 23: build number at top of menu; build 22: look events with worn gear, sex, weight and height per actor; build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
     spdlog::info("Game version: {}", REL::Module::get().version().string());
     CheckForUnfinishedRecording();
     {
