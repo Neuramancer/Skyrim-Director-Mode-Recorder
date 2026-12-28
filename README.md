@@ -13,6 +13,10 @@ SKSE plugin that records camera, actors, bones, faces and scene events to compac
 - One folder per recording under `SKSE\DirectorModeRecordings`, holding all parts and a `.log` with only that recording's log lines. Renaming the folder is the easy way to rename a recording; NamePrevRec renames folder, parts and log together.
 
 ## Version history
+### Build 35
+- The settings menu is split into four pages: Recording and names, Hotkeys, Capture detail, Debug and skin.
+- Each recording folder now gets a settings_snapshot folder with BJPhysics.json, accurate-penetration.toml and the ppa-override-configs, so a recording keeps the physics settings it was made with.
+
 ### Build 34
 - Invisible X-marker objects are no longer recorded as props (they produced about a thousand useless lines per recording). Recordings are named Recorder_build_34.
 

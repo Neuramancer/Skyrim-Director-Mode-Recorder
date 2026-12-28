@@ -167,7 +167,7 @@ namespace {
     // Names the plugin made itself in older builds (Recorder_build_29, Editor_build_.24 ...) are treated as "automatic" so they follow the real versions
     bool LooksAutoPrefix(const std::string& p) { return p.rfind("Recorder_build_", 0) == 0; }
     bool LooksAutoName(const std::string& n) { return n.rfind("Editor_", 0) == 0; }
-    std::string AutoPrefix() { return "Recorder_build_34"; }
+    std::string AutoPrefix() { return "Recorder_build_35"; }
     std::string AutoName() {
         std::ifstream in(SkseDir() / "DirectorMode_Editor" / "version.txt");
         std::string v; if (in && std::getline(in, v)) { v.erase(std::remove_if(v.begin(), v.end(), [](unsigned char c) { return !(std::isalnum(c) || c == '.' || c == '_' || c == '-'); }), v.end()); if (!v.empty()) return "Editor_" + v; }
@@ -1947,8 +1947,25 @@ namespace {
         }
     }
 
+    // Copies the PPA / BJ Physics settings files next to the recording, so a recording keeps the physics settings it was made with.
+    void CopySettingsSnapshot() {
+        if (g_sessionDir.empty()) return;
+        std::error_code ec;
+        const auto dest = g_sessionDir / "settings_snapshot";
+        std::filesystem::create_directories(dest, ec);
+        const std::filesystem::path plug = std::filesystem::path("Data") / "SKSE" / "Plugins";
+        for (const char* f : { "BJPhysics.json", "accurate-penetration.toml" })
+            std::filesystem::copy_file(plug / f, dest / f, std::filesystem::copy_options::overwrite_existing, ec);
+        const auto ov = plug / "ppa-override-configs";
+        if (std::filesystem::exists(ov, ec)) {
+            std::filesystem::create_directories(dest / "ppa-override-configs", ec);
+            for (auto& e : std::filesystem::directory_iterator(ov, ec))
+                if (e.path().extension() == ".toml") std::filesystem::copy_file(e.path(), dest / "ppa-override-configs" / e.path().filename(), std::filesystem::copy_options::overwrite_existing, ec);
+        }
+    }
     // Copies the part of DirectorMode_Recorder.log that belongs to this recording next to its parts.
     void WriteLogCopy() {
+        CopySettingsSnapshot();
         if (g_sessionDir.empty()) return;
         spdlog::default_logger()->flush();
         auto src = SkseDir() / "DirectorMode_Recorder.log";
@@ -1962,7 +1979,7 @@ namespace {
         const auto stem = StemFor(g_baseStamp, g_sessionPrefix, g_sessionName);
         std::ofstream out(g_sessionDir / (stem + ".log"), std::ios::binary | std::ios::trunc);
         if (!out) return;
-        out << "Director Mode: Recorder build 34 - log for recording " << stem << "\n"
+        out << "Director Mode: Recorder build 35 - log for recording " << stem << "\n"
             << "Game " << REL::Module::get().version().string() << ", parts so far: " << g_segment << "\n"
             << "Only the log lines written since this recording started (everything else is in DirectorMode_Recorder.log).\n"
             << "----------------------------------------------------------------\n"
@@ -2184,12 +2201,12 @@ namespace {
         }
         return 0;
     }
-    void __stdcall RenderSettings() {
+    void RenderSettingsPage(int page) {
         using namespace ImGuiMCP;
         bool changed = false;
-        Text("Director Mode: Recorder build 34");
+        Text("Director Mode: Recorder build 35");
         Separator();
-        if (g_capture > 0) {
+        if (page == 1 && g_capture > 0) {
             int code = 0;
             const int r = PollKeyCapture(code);
             if (r == 1) {
@@ -2198,15 +2215,15 @@ namespace {
                 g_capture = 0;
             } else if (r == -1) g_capture = 0;
         }
-        SeparatorText("Recording");
-        {
+        if (page == 0) SeparatorText("Recording");
+        if (page == 0) {
             const bool rec = g_recording.load();
             Text(rec ? "Recording is ON" : "Recording is off");
             SameLine();
             if (Button(rec ? "Stop recording" : "Start recording")) SKSE::GetTaskInterface()->AddTask([] { Toggle(); });
         }
-        SeparatorText("Recording names");
-        {
+        if (page == 0) SeparatorText("Recording names");
+        if (page == 0) {
             static char prefixBuf[64] = "", nextBuf[64] = "", prevBuf[64] = "";
             static bool init = false;
             if (!init) {
@@ -2244,8 +2261,9 @@ namespace {
                 }
             }
         }
-        SeparatorText("Hotkeys (click Change, then press the key together with any Shift, Ctrl or Alt; or tick them by hand)");
-        {
+        if (page == 1) SeparatorText("Hotkeys");
+        if (page == 1) {
+            TextWrapped("Click Change, then press the key together with any Shift, Ctrl or Alt; or tick them by hand.");
             struct F { const char* label; int id; };
             const F fields[] = { { "Record on/off", 1 }, { "Place marker", 2 }, { "Clear markers", 3 },
                                  { "Log scene-move key press", 4 }, { "Skin dump now", 5 } };
@@ -2276,22 +2294,27 @@ namespace {
                 PopID();
             }
         }
+        if (page == 2) {
         SeparatorText("Detail");
         changed |= Checkbox("Scene actors get bones every sample (smooth physics)", &g_cfg.sceneFullRate);
+        }
+        if (page == 3) {
         SeparatorText("Debug: equipment report");
         if (Button("Report what I am wearing")) SKSE::GetTaskInterface()->AddTask([] { DumpEquipment(false); });
         SameLine();
         if (Button("Report actor under crosshair")) SKSE::GetTaskInterface()->AddTask([] { DumpEquipment(true); });
-        Text("Lists slot, item name and form id for what is worn (no inventory search). File: SKSE\\DirectorModeRecordings\\EquipmentReports\\equipment_report.txt (newest at the bottom).");
+        TextWrapped("Lists slot, item name and form id for what is worn (no inventory search). File: SKSE\\DirectorModeRecordings\\EquipmentReports\\equipment_report.txt (newest at the bottom).");
         SeparatorText("Skin shine investigation");
         changed |= Checkbox("Dump the player's skin shaders at recording start, scene start and scene end", &g_cfg.skinAuto);
         if (Button("Dump skin shaders now")) SKSE::GetTaskInterface()->AddTask([] { DumpSkin("manual"); });
-        Text("Reports go to SKSE\\DirectorModeRecordings\\SkinDumps\\skin_dump.txt (most recent at the bottom).");
+        TextWrapped("Reports go to SKSE\\DirectorModeRecordings\\SkinDumps\\skin_dump.txt (most recent at the bottom).");
         changed |= Checkbox("Test: cap shine on my body skin (overlays untouched)", &g_cfg.skinFlat);
         changed |= Checkbox("...only on skin that has no specular map (the plastic look); sweat and wet skin stay untouched", &g_cfg.skinOnlyNoSpec);
         changed |= SliderFloat("Highest specular strength", &g_cfg.skinCapSpec, 0.0f, 2.0f, "%.2f");
         changed |= SliderFloat("Highest glossiness", &g_cfg.skinCapGloss, 1.0f, 200.0f, "%.0f");
         changed |= Checkbox("Test: switch specular off on my body skin", &g_cfg.skinSpecOff);
+        }
+        if (page == 2) {
         SeparatorText("Capture zones (meters)");
         changed |= SliderFloat("Green: full detail around Trixy", &g_cfg.greenM, 2.0f, 60.0f, "%.0f m");
         changed |= SliderFloat("Orange: mid distance actors", &g_cfg.orangeM, 10.0f, 200.0f, "%.0f m");
@@ -2308,9 +2331,14 @@ namespace {
         if (Button("Place marker under camera")) PlaceMarker();
         SameLine();
         if (Button("Clear all markers")) ClearMarkers();
-        Text("All settings are also in DirectorModeSettings.ini.");
+        TextWrapped("All settings are also in DirectorModeSettings.ini.");
+        }
         if (changed) SaveCfg();
     }
+    void __stdcall RenderSettings0() { RenderSettingsPage(0); }
+    void __stdcall RenderSettings1() { RenderSettingsPage(1); }
+    void __stdcall RenderSettings2() { RenderSettingsPage(2); }
+    void __stdcall RenderSettings3() { RenderSettingsPage(3); }
 
     std::atomic<bool> g_overlayRun{ false };
     void OverlayLoop() {
@@ -2392,7 +2420,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
     SKSE::Init(skse);
     SetupLog();
 
-    spdlog::info("Director Mode: Recorder loaded (build 34: invisible X-marker props no longer recorded; build 33: prop search uses the cell list (fixes a crash in interiors); build 32: scene props (objects that are not actors) are recorded as prop lines; build 31: stale automatic names normalised, Reset to automatic button; build 30: file names default to Recorder_build_30 + Editor_<version>; a stale playback flag no longer blocks recording; build 29: commands from the Editor's radial menu, old shortcuts off when it is installed; build 28: recording and Editor playback exclude each other; build 27: actors' gear is written again at every zone change; build 26: hotkey modifiers read from the real keyboard, record-key diagnostics; build 25: Caps Lock no longer acts as Shift in text boxes; build 24: debug equipment report; build 23: build number at top of menu; build 22: look events with worn gear, sex, weight and height per actor; build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
+    spdlog::info("Director Mode: Recorder loaded (build 35: settings menu split into pages, PPA / BJ Physics settings copied next to each recording; build 34: invisible X-marker props no longer recorded; build 33: prop search uses the cell list (fixes a crash in interiors); build 32: scene props (objects that are not actors) are recorded as prop lines; build 31: stale automatic names normalised, Reset to automatic button; build 30: file names default to Recorder_build_30 + Editor_<version>; a stale playback flag no longer blocks recording; build 29: commands from the Editor's radial menu, old shortcuts off when it is installed; build 28: recording and Editor playback exclude each other; build 27: actors' gear is written again at every zone change; build 26: hotkey modifiers read from the real keyboard, record-key diagnostics; build 25: Caps Lock no longer acts as Shift in text boxes; build 24: debug equipment report; build 23: build number at top of menu; build 22: look events with worn gear, sex, weight and height per actor; build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
     spdlog::info("Game version: {}", REL::Module::get().version().string());
     CheckForUnfinishedRecording();
     {
@@ -2412,7 +2440,10 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
             if (auto ui = RE::UI::GetSingleton()) ui->AddEventSink<RE::MenuOpenCloseEvent>(MenuSink::Get());
             if (SKSEMenuFramework::IsInstalled()) {
                 SKSEMenuFramework::SetSection("Director Mode: Recorder");
-                SKSEMenuFramework::AddSectionItem("Settings", RenderSettings);
+                SKSEMenuFramework::AddSectionItem("Recording and names", RenderSettings0);
+                SKSEMenuFramework::AddSectionItem("Hotkeys", RenderSettings1);
+                SKSEMenuFramework::AddSectionItem("Capture detail", RenderSettings2);
+                SKSEMenuFramework::AddSectionItem("Debug and skin", RenderSettings3);
                 SKSEMenuFramework::AddHudElement(RenderOverlay);
                 spdlog::info("SKSE Menu Framework found: settings panel and zone overlay registered");
             } else {
