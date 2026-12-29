@@ -2,7 +2,9 @@
 
 SKSE plugin that records camera, actors, bones, faces and scene events to compact `.dmz` files (one folder per recording) for Director Mode: Viewer and Director Mode: Editor. Recording only; runs standalone.
 
-## Existing features (as of build 30)
+## Existing features (as of build 36)
+- Settings menu in four pages (build 35); a copy of the PPA and BJ Physics settings is saved next to each recording (build 35).
+- Per-actor attached parts (ovipositors, tentacles, tails, worn meshes) with hidden flag and scale, re-checked every 4 s (build 36).
 - Never records while the Editor plays back (shared signal with Director Mode: Editor 0.23+).
 - Records camera, actors (position, bones, face data), scene (SexLab) events, hits, deaths and environment events; marker zones with overlay.
 - Hotkeys with per-key Shift/Ctrl/Alt: record on/off, place marker, clear markers, scene-move key log, skin dump.
@@ -13,6 +15,9 @@ SKSE plugin that records camera, actors, bones, faces and scene events to compac
 - One folder per recording under `SKSE\DirectorModeRecordings`, holding all parts and a `.log` with only that recording's log lines. Renaming the folder is the easy way to rename a recording; NamePrevRec renames folder, parts and log together.
 
 ## Version history
+### Build 36
+- Attached parts are now tracked per actor: every "look" line carries an `att` list of meshes and named nodes that are not plain skeleton (ovipositors, tentacles, tails, worn meshes), each with its hidden flag and scale. Scripts show, hide and scale these without any equip event, so the list is re-checked every 4 seconds and a new look line is written when it changes. The Editor 0.30.0 uses it to show and scale the same parts on its stand-ins.
+
 ### Build 35
 - The settings menu is split into four pages: Recording and names, Hotkeys, Capture detail, Debug and skin.
 - Each recording folder now gets a settings_snapshot folder with BJPhysics.json, accurate-penetration.toml and the ppa-override-configs, so a recording keeps the physics settings it was made with.

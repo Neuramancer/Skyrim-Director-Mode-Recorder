@@ -1,4 +1,5 @@
 #include <cctype>
+#include <cstring>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -167,7 +168,7 @@ namespace {
     // Names the plugin made itself in older builds (Recorder_build_29, Editor_build_.24 ...) are treated as "automatic" so they follow the real versions
     bool LooksAutoPrefix(const std::string& p) { return p.rfind("Recorder_build_", 0) == 0; }
     bool LooksAutoName(const std::string& n) { return n.rfind("Editor_", 0) == 0; }
-    std::string AutoPrefix() { return "Recorder_build_35"; }
+    std::string AutoPrefix() { return "Recorder_build_36"; }
     std::string AutoName() {
         std::ifstream in(SkseDir() / "DirectorMode_Editor" / "version.txt");
         std::string v; if (in && std::getline(in, v)) { v.erase(std::remove_if(v.begin(), v.end(), [](unsigned char c) { return !(std::isalnum(c) || c == '.' || c == '_' || c == '-'); }), v.end()); if (!v.empty()) return "Editor_" + v; }
@@ -994,6 +995,32 @@ namespace {
     // "look" event: what an actor wears and its basic body numbers, so the Editor can dress a stand-in copy.
     std::mutex g_lookMx;
     std::unordered_set<std::uint32_t> g_lookDirty;   // actors whose equipment changed since their last look line
+    // Attached parts: meshes and named nodes that are not part of the plain skeleton (ovipositors, tentacles, tails, worn meshes), with their hidden flag and scale.
+    // Scripts show, hide and scale these without any equip event, so the list is also re-checked every few seconds.
+    void CollectAtt(RE::NiAVObject* n, std::vector<std::string>& out, int depth) {
+        if (!n || depth > 25 || out.size() >= 60) return;
+        const char* nm = n->name.c_str();
+        if (nm && nm[0] && std::strncmp(nm, "NPC ", 4) != 0) {
+            static const char* kw[] = { "Genital", "Penis", "Ovipos", "Tentacle", "Schlong", "SOS", "Egg", "Tail", "Wing", "Sac", "Cock", "Dick", "Scrot", "Stinger", "Mandible" };
+            bool take = n->AsGeometry() != nullptr;
+            if (!take) for (auto* w : kw) if (std::strstr(nm, w)) { take = true; break; }
+            if (take) {
+                std::string e = std::format("{}|{}|{:.3f}", nm, n->GetFlags().all(RE::NiAVObject::Flag::kHidden) ? 1 : 0, n->local.scale);
+                bool dup = false; for (auto& o : out) if (o == e) { dup = true; break; }
+                if (!dup) out.push_back(std::move(e));
+            }
+        }
+        if (auto* nn = n->AsNode()) for (auto& ch : nn->GetChildren()) if (ch) CollectAtt(ch.get(), out, depth + 1);
+    }
+    std::string AttList(RE::Actor* a) {
+        std::vector<std::string> v;
+        if (auto* r = a ? a->Get3D() : nullptr) CollectAtt(r, v, 0);
+        std::string s;
+        for (auto& e : v) { if (!s.empty()) s += ","; s += std::format("\"{}\"", Escape(e.c_str())); }
+        return s;
+    }
+    std::unordered_map<std::uint32_t, std::string> g_attSig;
+    std::int64_t g_lastAttMs = 0;
     std::string LookLine(RE::Actor* a, std::int64_t ms) {
         auto base = a->GetActorBase();
         std::string worn;
@@ -1004,9 +1031,11 @@ namespace {
             worn += std::format("\"{}\"", Escape(Qualified(kv.first).c_str()));
         }
         auto outfit = base ? base->defaultOutfit : nullptr;
-        return std::format("{{\"ev\":\"look\",\"t\":{},\"id\":{},\"sex\":{},\"wt\":{:.1f},\"ht\":{:.3f},\"outfit\":\"{}\",\"worn\":[{}]}}\n",
+        const std::string att = AttList(a);
+        g_attSig[a->GetFormID()] = att;
+        return std::format("{{\"ev\":\"look\",\"t\":{},\"id\":{},\"sex\":{},\"wt\":{:.1f},\"ht\":{:.3f},\"outfit\":\"{}\",\"worn\":[{}],\"att\":[{}]}}\n",
                            ms, a->GetFormID(), base ? (int)base->GetSex() : -1, base ? base->weight : 0.f, base ? base->height : 1.f,
-                           Escape(Qualified(outfit).c_str()), worn);
+                           Escape(Qualified(outfit).c_str()), worn, att);
     }
     void StopRecording();
     // Recorder and Editor share named events so a recording and a playback never run at the same time.
@@ -1131,6 +1160,14 @@ namespace {
             { std::lock_guard<std::mutex> lk(g_lookMx); if (!g_lookDirty.empty()) { dirty.assign(g_lookDirty.begin(), g_lookDirty.end()); g_lookDirty.clear(); } }
             for (auto id : dirty)
                 for (auto& e : entries) if (e.a->GetFormID() == id) { extra += LookLine(e.a, ms); break; }
+        }
+
+        if (ms - g_lastAttMs >= 4000) {   // attached parts changed without an equip event (a script showed or scaled a node)?
+            g_lastAttMs = ms;
+            for (auto& e : entries) {
+                auto it = g_attSig.find(e.a->GetFormID());
+                if (it != g_attSig.end() && AttList(e.a) != it->second) extra += LookLine(e.a, ms);
+            }
         }
 
         // Environment: game hour, weather, cell. Twice a second, so sleeping and waiting can be replayed.
@@ -1979,7 +2016,7 @@ namespace {
         const auto stem = StemFor(g_baseStamp, g_sessionPrefix, g_sessionName);
         std::ofstream out(g_sessionDir / (stem + ".log"), std::ios::binary | std::ios::trunc);
         if (!out) return;
-        out << "Director Mode: Recorder build 35 - log for recording " << stem << "\n"
+        out << "Director Mode: Recorder build 36 - log for recording " << stem << "\n"
             << "Game " << REL::Module::get().version().string() << ", parts so far: " << g_segment << "\n"
             << "Only the log lines written since this recording started (everything else is in DirectorMode_Recorder.log).\n"
             << "----------------------------------------------------------------\n"
@@ -2204,7 +2241,7 @@ namespace {
     void RenderSettingsPage(int page) {
         using namespace ImGuiMCP;
         bool changed = false;
-        Text("Director Mode: Recorder build 35");
+        Text("Director Mode: Recorder build 36");
         Separator();
         if (page == 1 && g_capture > 0) {
             int code = 0;
@@ -2420,7 +2457,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
     SKSE::Init(skse);
     SetupLog();
 
-    spdlog::info("Director Mode: Recorder loaded (build 35: settings menu split into pages, PPA / BJ Physics settings copied next to each recording; build 34: invisible X-marker props no longer recorded; build 33: prop search uses the cell list (fixes a crash in interiors); build 32: scene props (objects that are not actors) are recorded as prop lines; build 31: stale automatic names normalised, Reset to automatic button; build 30: file names default to Recorder_build_30 + Editor_<version>; a stale playback flag no longer blocks recording; build 29: commands from the Editor's radial menu, old shortcuts off when it is installed; build 28: recording and Editor playback exclude each other; build 27: actors' gear is written again at every zone change; build 26: hotkey modifiers read from the real keyboard, record-key diagnostics; build 25: Caps Lock no longer acts as Shift in text boxes; build 24: debug equipment report; build 23: build number at top of menu; build 22: look events with worn gear, sex, weight and height per actor; build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
+    spdlog::info("Director Mode: Recorder loaded (build 36: attached parts (meshes, ovipositors, tentacles, tails) recorded per actor in the look lines and re-checked every 4 s; build 35: settings menu split into pages, PPA / BJ Physics settings copied next to each recording; build 34: invisible X-marker props no longer recorded; build 33: prop search uses the cell list (fixes a crash in interiors); build 32: scene props (objects that are not actors) are recorded as prop lines; build 31: stale automatic names normalised, Reset to automatic button; build 30: file names default to Recorder_build_30 + Editor_<version>; a stale playback flag no longer blocks recording; build 29: commands from the Editor's radial menu, old shortcuts off when it is installed; build 28: recording and Editor playback exclude each other; build 27: actors' gear is written again at every zone change; build 26: hotkey modifiers read from the real keyboard, record-key diagnostics; build 25: Caps Lock no longer acts as Shift in text boxes; build 24: debug equipment report; build 23: build number at top of menu; build 22: look events with worn gear, sex, weight and height per actor; build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
     spdlog::info("Game version: {}", REL::Module::get().version().string());
     CheckForUnfinishedRecording();
     {
