@@ -168,7 +168,7 @@ namespace {
     // Names the plugin made itself in older builds (Recorder_build_29, Editor_build_.24 ...) are treated as "automatic" so they follow the real versions
     bool LooksAutoPrefix(const std::string& p) { return p.rfind("Recorder_build_", 0) == 0; }
     bool LooksAutoName(const std::string& n) { return n.rfind("Editor_", 0) == 0; }
-    std::string AutoPrefix() { return "Recorder_build_36"; }
+    std::string AutoPrefix() { return "Recorder_build_37"; }
     std::string AutoName() {
         std::ifstream in(SkseDir() / "DirectorMode_Editor" / "version.txt");
         std::string v; if (in && std::getline(in, v)) { v.erase(std::remove_if(v.begin(), v.end(), [](unsigned char c) { return !(std::isalnum(c) || c == '.' || c == '_' || c == '-'); }), v.end()); if (!v.empty()) return "Editor_" + v; }
@@ -520,6 +520,10 @@ namespace {
         float skinCapGloss = 20.0f; // highest glossiness (specular power) allowed on body skin
         bool skinSpecOff = false;   // test: switch specular off on body skin completely
         bool sceneFullRate = true;  // scene actors get bones every sample (not every third)
+        // build 37: Practical Defeat watcher
+        bool pdWatch = true;        // watch for a stuck Practical Defeat state and log it
+        bool pdAuto = true;         // run the recovery commands when stuck
+        int pdSeconds = 20;         // seconds the stuck state must last before the first fix
     };
     Settings g_cfg;
     int g_capture = 0;  // which hotkey field is waiting for a key press (0 = none)
@@ -644,6 +648,7 @@ namespace {
         f << std::format("MaxBoneActors={}\nShowZones={}\nShowCorridor={}\nAutoHostile={}\nAutoDragon={}\n",
                          g_cfg.maxBoneActors, g_cfg.showZones ? 1 : 0, g_cfg.showCorridor ? 1 : 0,
                          g_cfg.autoHostile ? 1 : 0, g_cfg.autoDragon ? 1 : 0);
+        f << std::format("PdWatch={}\nPdAuto={}\nPdSeconds={}\n", g_cfg.pdWatch ? 1 : 0, g_cfg.pdAuto ? 1 : 0, g_cfg.pdSeconds);
     }
 
     void LoadCfg() {
@@ -686,6 +691,9 @@ namespace {
             else if (k == "SkinSpecularOff") g_cfg.skinSpecOff = num != 0;
             else if (k == "SceneFullRate") g_cfg.sceneFullRate = num != 0;
             else if (k == "SkinOnlyNoSpecMap") g_cfg.skinOnlyNoSpec = num != 0;
+            else if (k == "PdWatch") g_cfg.pdWatch = num != 0;
+            else if (k == "PdAuto") g_cfg.pdAuto = num != 0;
+            else if (k == "PdSeconds") g_cfg.pdSeconds = std::clamp((int)num, 5, 300);
             else if (k == "ConfigVersion") cfgVersion = (int)num;
             else if (k == "ToggleMods") g_cfg.toggleMods = (int)num & 7;
             else if (k == "PlaceMods") g_cfg.placeMods = (int)num & 7;
@@ -1000,7 +1008,7 @@ namespace {
     void CollectAtt(RE::NiAVObject* n, std::vector<std::string>& out, int depth) {
         if (!n || depth > 25 || out.size() >= 60) return;
         const char* nm = n->name.c_str();
-        if (nm && nm[0] && std::strncmp(nm, "NPC ", 4) != 0) {
+        if (nm && nm[0] && std::strncmp(nm, "NPC ", 4) != 0 && !std::strstr(nm, "[Ovl") && !std::strstr(nm, "[ovl")) {   // RaceMenu overlay slots are skipped
             static const char* kw[] = { "Genital", "Penis", "Ovipos", "Tentacle", "Schlong", "SOS", "Egg", "Tail", "Wing", "Sac", "Cock", "Dick", "Scrot", "Stinger", "Mandible" };
             bool take = n->AsGeometry() != nullptr;
             if (!take) for (auto* w : kw) if (std::strstr(nm, w)) { take = true; break; }
@@ -1660,13 +1668,154 @@ namespace {
         const auto now = (std::int64_t)NowMs();
         if (now - g_lastBodyDump > 8000) { g_lastBodyDump = now; DumpSkin("body shader changed"); }
     }
+
+    // Practical Defeat watcher (build 37). Practical Defeat sometimes leaves the player defeated while its handler quest never starts or
+    // never moves on, or leaves the surrender flag set. This notices that, logs it, writes it into the recording, and can run the same
+    // console commands a person would type: first "set PD_Surrendered to 0" and "StopCombat", then stopquest / resetquest / startquest.
+    struct PdState {
+        bool lookedUp = false, haveQuest = false, haveGlobal = false;
+        RE::TESQuest* quest = nullptr;
+        RE::TESQuest* loop = nullptr;
+        RE::TESGlobal* surr = nullptr;
+        std::int64_t stuckSince = 0;   // steady-clock ms when a stuck state first held, 0 when not stuck
+        int stuckKind = 0;             // 1 defeated and handler idle, 2 handler stalled early, 3 stale surrender flag
+        int fixStep = 0;               // 0 nothing done yet, 1 flag cleared, 2 stopquest, 3 resetquest, 4 startquest (finished), -1 auto-fix off
+        std::int64_t lastStepMs = 0;
+        int lastStage = -2;
+        std::int64_t stageSince = 0;
+        std::string lastSig;
+        int fixesInWindow = 0;
+        std::int64_t windowStart = 0;
+    } g_pd;
+    std::int64_t SteadyMs() {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+    void PdConsole(const char* cmd) {
+        auto factory = RE::IFormFactory::GetConcreteFormFactoryByType<RE::Script>();
+        auto script = factory ? factory->Create() : nullptr;
+        if (!script) { spdlog::warn("Practical Defeat watcher: could not create a script object for: {}", cmd); return; }
+        script->SetCommand(cmd);
+        script->CompileAndRun(RE::PlayerCharacter::GetSingleton());
+        delete script;
+        spdlog::info("Practical Defeat watcher: ran console command: {}", cmd);
+        WriteEventLine(std::format("{{\"ev\":\"pd\",\"t\":{},\"what\":\"cmd\",\"cmd\":\"{}\"}}\n", NowMs(), Escape(cmd)));
+    }
+    void PdRunStep(int step) {
+        switch (step) {
+            case 1: PdConsole("set PD_Surrendered to 0"); PdConsole("StopCombat"); break;
+            case 2: PdConsole("stopquest PD_DefeatHandler"); break;
+            case 3: PdConsole("resetquest PD_DefeatHandler"); break;
+            case 4: PdConsole("startquest PD_DefeatHandler"); break;
+            default: break;
+        }
+    }
+    // The menu button: the whole sequence at once, two and a half seconds between steps.
+    void PdForceFix() {
+        std::thread([] {
+            for (int step = 1; step <= 4; ++step) {
+                SKSE::GetTaskInterface()->AddTask([step] { PdRunStep(step); });
+                std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+            }
+            SKSE::GetTaskInterface()->AddTask([] { Say("Director: Practical Defeat recovery commands finished"); });
+        }).detach();
+    }
+    void PdWatch() {
+        if (!g_cfg.pdWatch) return;
+        auto player = RE::PlayerCharacter::GetSingleton();
+        if (!player || !player->Is3DLoaded()) return;
+        auto& st = g_pd;
+        if (!st.lookedUp) {
+            st.lookedUp = true;
+            st.quest = RE::TESForm::LookupByEditorID<RE::TESQuest>("PD_DefeatHandler");
+            st.loop = RE::TESForm::LookupByEditorID<RE::TESQuest>("PD_EventLoop");
+            st.surr = RE::TESForm::LookupByEditorID<RE::TESGlobal>("PD_Surrendered");
+            st.haveQuest = st.quest != nullptr;
+            st.haveGlobal = st.surr != nullptr;
+            spdlog::info("Practical Defeat watcher: PD_DefeatHandler quest {}, PD_EventLoop quest {}, PD_Surrendered global {}",
+                         st.haveQuest ? "found" : "NOT found", st.loop ? "found" : "NOT found", st.haveGlobal ? "found" : "NOT found");
+        }
+        if (!st.haveQuest) return;   // Practical Defeat is not installed: nothing to watch
+        const std::int64_t now = SteadyMs();
+        auto as = player->AsActorState();
+        const bool defeated = as && (as->IsBleedingOut() || as->IsUnconscious());
+        const bool combat = player->IsInCombat();
+        const bool running = st.quest->IsRunning();
+        const int stage = (int)st.quest->GetCurrentStageID();
+        const bool loopRunning = st.loop && st.loop->IsRunning();
+        const float surr = st.surr ? st.surr->value : 0.0f;
+        const bool scene = IsSceneActor(player->GetFormID());
+        if (stage != st.lastStage) { st.lastStage = stage; st.stageSince = now; }
+        const std::int64_t stageSecs = (now - st.stageSince) / 1000;
+        const std::int64_t T = g_cfg.pdSeconds;
+
+        int kind = 0;
+        if (!combat && !scene) {
+            if (defeated && !running) kind = 1;
+            else if (defeated && running && stage <= 10 && !loopRunning && stageSecs >= 3 * T) kind = 2;
+            else if (!defeated && surr > 0.5f && !running) kind = 3;
+        }
+        const std::string sig = std::format("def={} combat={} run={} stage={} loop={} surr={:.0f} scene={}", defeated ? 1 : 0, combat ? 1 : 0, running ? 1 : 0,
+                                            stage, loopRunning ? 1 : 0, surr, scene ? 1 : 0);
+        if (sig != st.lastSig) {   // every change of state is logged and written into the recording
+            st.lastSig = sig;
+            spdlog::info("Practical Defeat watcher: {}", sig);
+            WriteEventLine(std::format("{{\"ev\":\"pd\",\"t\":{},\"what\":\"state\",\"def\":{},\"combat\":{},\"run\":{},\"stage\":{},\"loop\":{},\"surr\":{:.0f},\"scene\":{}}}\n",
+                                       NowMs(), defeated ? 1 : 0, combat ? 1 : 0, running ? 1 : 0, stage, loopRunning ? 1 : 0, surr, scene ? 1 : 0));
+        }
+        if (kind == 0) {
+            if (st.stuckSince) {
+                spdlog::info("Practical Defeat watcher: state is normal again");
+                WriteEventLine(std::format("{{\"ev\":\"pd\",\"t\":{},\"what\":\"clear\"}}\n", NowMs()));
+            }
+            st.stuckSince = 0; st.stuckKind = 0; st.fixStep = 0;
+            return;
+        }
+        if (st.stuckSince == 0 || st.stuckKind != kind) {
+            st.stuckSince = now; st.stuckKind = kind; st.fixStep = 0; st.lastStepMs = now;
+            spdlog::info("Practical Defeat watcher: looks stuck (kind {}): {}", kind, sig);
+            WriteEventLine(std::format("{{\"ev\":\"pd\",\"t\":{},\"what\":\"stuck\",\"kind\":{}}}\n", NowMs(), kind));
+            return;
+        }
+        const std::int64_t stuckSecs = (now - st.stuckSince) / 1000;
+        if (stuckSecs < T) return;
+        if (!g_cfg.pdAuto) {
+            if (st.fixStep == 0) {
+                st.fixStep = -1;
+                Say("Director: Practical Defeat looks stuck (auto-fix is off; the menu has a Run recovery now button)");
+            }
+            return;
+        }
+        if (st.fixStep < 0) st.fixStep = 0;
+        if (now - st.windowStart > 600000) { st.windowStart = now; st.fixesInWindow = 0; }   // at most 3 recoveries in 10 minutes
+        if (st.fixStep == 0) {
+            if (st.fixesInWindow >= 3) return;
+            st.fixesInWindow++;
+            PdRunStep(1);
+            st.fixStep = (kind == 3) ? 4 : 1;
+            st.lastStepMs = now;
+            Say("Director: Practical Defeat looked stuck: cleared the surrender flag and combat");
+            return;
+        }
+        if (st.fixStep >= 4) return;
+        const std::int64_t since = now - st.lastStepMs;
+        if (st.fixStep == 1 && since >= 10000) {
+            PdRunStep(2); st.fixStep = 2; st.lastStepMs = now;
+            Say("Director: Practical Defeat still stuck: restarting its handler quest");
+        } else if (st.fixStep == 2 && since >= 2000) {
+            PdRunStep(3); st.fixStep = 3; st.lastStepMs = now;
+        } else if (st.fixStep == 3 && since >= 2000) {
+            PdRunStep(4); st.fixStep = 4; st.lastStepMs = now;
+        }
+    }
     std::atomic<bool> g_skinRun{ false };
     void SkinLoop() {
         while (g_skinRun.load()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
             if (g_cfg.skinFlat || g_cfg.skinSpecOff) SKSE::GetTaskInterface()->AddTask([] { ApplySkinFlatten(); });
             static int tick = 0;
-            if (++tick % 4 == 0) SKSE::GetTaskInterface()->AddTask([] { SkinWatch(); });
+            ++tick;
+            if (tick % 4 == 0) SKSE::GetTaskInterface()->AddTask([] { SkinWatch(); });
+            if (tick % 2 == 0) SKSE::GetTaskInterface()->AddTask([] { PdWatch(); });
         }
     }
 
@@ -2016,7 +2165,7 @@ namespace {
         const auto stem = StemFor(g_baseStamp, g_sessionPrefix, g_sessionName);
         std::ofstream out(g_sessionDir / (stem + ".log"), std::ios::binary | std::ios::trunc);
         if (!out) return;
-        out << "Director Mode: Recorder build 36 - log for recording " << stem << "\n"
+        out << "Director Mode: Recorder build 37 - log for recording " << stem << "\n"
             << "Game " << REL::Module::get().version().string() << ", parts so far: " << g_segment << "\n"
             << "Only the log lines written since this recording started (everything else is in DirectorMode_Recorder.log).\n"
             << "----------------------------------------------------------------\n"
@@ -2241,7 +2390,7 @@ namespace {
     void RenderSettingsPage(int page) {
         using namespace ImGuiMCP;
         bool changed = false;
-        Text("Director Mode: Recorder build 36");
+        Text("Director Mode: Recorder build 37");
         Separator();
         if (page == 1 && g_capture > 0) {
             int code = 0;
@@ -2351,6 +2500,18 @@ namespace {
         changed |= SliderFloat("Highest glossiness", &g_cfg.skinCapGloss, 1.0f, 200.0f, "%.0f");
         changed |= Checkbox("Test: switch specular off on my body skin", &g_cfg.skinSpecOff);
         }
+        if (page == 4) {
+            SeparatorText("Practical Defeat watcher");
+            TextWrapped("Watches for Practical Defeat getting stuck: you are defeated but its handler quest is not running (or never gets past its first stage), or the surrender flag is left set. Every change is written to the log and into the recording as a pd event.");
+            changed |= Checkbox("Watch Practical Defeat", &g_cfg.pdWatch);
+            changed |= Checkbox("Fix it automatically when stuck", &g_cfg.pdAuto);
+            changed |= SliderInt("Seconds stuck before the first fix", &g_cfg.pdSeconds, 5, 120);
+            TextWrapped("Automatic fix: first set PD_Surrendered to 0 and StopCombat; if still stuck after 10 more seconds, stopquest, resetquest, startquest on PD_DefeatHandler. At most three recoveries every ten minutes.");
+            Text("Quest found: %s    Surrender flag found: %s", g_pd.haveQuest ? "yes" : "no", g_pd.haveGlobal ? "yes" : "no");
+            Text("Now: %s", g_pd.lastSig.empty() ? "(no data yet)" : g_pd.lastSig.c_str());
+            Text("Stuck: %s", g_pd.stuckSince ? "yes" : "no");
+            if (Button("Run recovery now")) PdForceFix();
+        }
         if (page == 2) {
         SeparatorText("Capture zones (meters)");
         changed |= SliderFloat("Green: full detail around Trixy", &g_cfg.greenM, 2.0f, 60.0f, "%.0f m");
@@ -2376,6 +2537,7 @@ namespace {
     void __stdcall RenderSettings1() { RenderSettingsPage(1); }
     void __stdcall RenderSettings2() { RenderSettingsPage(2); }
     void __stdcall RenderSettings3() { RenderSettingsPage(3); }
+    void __stdcall RenderSettings4() { RenderSettingsPage(4); }
 
     std::atomic<bool> g_overlayRun{ false };
     void OverlayLoop() {
@@ -2457,7 +2619,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
     SKSE::Init(skse);
     SetupLog();
 
-    spdlog::info("Director Mode: Recorder loaded (build 36: attached parts (meshes, ovipositors, tentacles, tails) recorded per actor in the look lines and re-checked every 4 s; build 35: settings menu split into pages, PPA / BJ Physics settings copied next to each recording; build 34: invisible X-marker props no longer recorded; build 33: prop search uses the cell list (fixes a crash in interiors); build 32: scene props (objects that are not actors) are recorded as prop lines; build 31: stale automatic names normalised, Reset to automatic button; build 30: file names default to Recorder_build_30 + Editor_<version>; a stale playback flag no longer blocks recording; build 29: commands from the Editor's radial menu, old shortcuts off when it is installed; build 28: recording and Editor playback exclude each other; build 27: actors' gear is written again at every zone change; build 26: hotkey modifiers read from the real keyboard, record-key diagnostics; build 25: Caps Lock no longer acts as Shift in text boxes; build 24: debug equipment report; build 23: build number at top of menu; build 22: look events with worn gear, sex, weight and height per actor; build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
+    spdlog::info("Director Mode: Recorder loaded (build 37: Practical Defeat watcher that logs and can fix a stuck defeat, RaceMenu overlay slots left out of attached parts; build 36: attached parts (meshes, ovipositors, tentacles, tails) recorded per actor in the look lines and re-checked every 4 s; build 35: settings menu split into pages, PPA / BJ Physics settings copied next to each recording; build 34: invisible X-marker props no longer recorded; build 33: prop search uses the cell list (fixes a crash in interiors); build 32: scene props (objects that are not actors) are recorded as prop lines; build 31: stale automatic names normalised, Reset to automatic button; build 30: file names default to Recorder_build_30 + Editor_<version>; a stale playback flag no longer blocks recording; build 29: commands from the Editor's radial menu, old shortcuts off when it is installed; build 28: recording and Editor playback exclude each other; build 27: actors' gear is written again at every zone change; build 26: hotkey modifiers read from the real keyboard, record-key diagnostics; build 25: Caps Lock no longer acts as Shift in text boxes; build 24: debug equipment report; build 23: build number at top of menu; build 22: look events with worn gear, sex, weight and height per actor; build 21: renamed to Director Mode: Recorder, DirectorMode_Recorder.dll and .log; build 20: place and plugin-qualified form ids; build 19: one folder per recording with .dmz parts and a log copy; build 18: hotkey checkboxes on their own line, Shift+R record / Shift+N marker / Alt+N clear defaults; build 17: still corpses stop writing bones, scene sex log; build 16: modifier hotkeys, skin change watcher; build 15: key capture fix, R records, N marks, F8 skin dump; build 14: hotkey and naming panel, full-rate scene bones, skin shader dump and test fix, hit and death events, key log)");
     spdlog::info("Game version: {}", REL::Module::get().version().string());
     CheckForUnfinishedRecording();
     {
@@ -2481,6 +2643,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
                 SKSEMenuFramework::AddSectionItem("Hotkeys", RenderSettings1);
                 SKSEMenuFramework::AddSectionItem("Capture detail", RenderSettings2);
                 SKSEMenuFramework::AddSectionItem("Debug and skin", RenderSettings3);
+                SKSEMenuFramework::AddSectionItem("Practical Defeat", RenderSettings4);
                 SKSEMenuFramework::AddHudElement(RenderOverlay);
                 spdlog::info("SKSE Menu Framework found: settings panel and zone overlay registered");
             } else {

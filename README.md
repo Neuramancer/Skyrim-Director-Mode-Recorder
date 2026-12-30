@@ -2,8 +2,9 @@
 
 SKSE plugin that records camera, actors, bones, faces and scene events to compact `.dmz` files (one folder per recording) for Director Mode: Viewer and Director Mode: Editor. Recording only; runs standalone.
 
-## Existing features (as of build 36)
-- Settings menu in four pages (build 35); a copy of the PPA and BJ Physics settings is saved next to each recording (build 35).
+## Existing features (as of build 37)
+- Practical Defeat watcher (build 37): logs when Practical Defeat is stuck and can run the recovery commands itself.
+- Settings menu in five pages (build 37; four before);  a copy of the PPA and BJ Physics settings is saved next to each recording (build 35).
 - Per-actor attached parts (ovipositors, tentacles, tails, worn meshes) with hidden flag and scale, re-checked every 4 s (build 36).
 - Never records while the Editor plays back (shared signal with Director Mode: Editor 0.23+).
 - Records camera, actors (position, bones, face data), scene (SexLab) events, hits, deaths and environment events; marker zones with overlay.
@@ -15,6 +16,12 @@ SKSE plugin that records camera, actors, bones, faces and scene events to compac
 - One folder per recording under `SKSE\DirectorModeRecordings`, holding all parts and a `.log` with only that recording's log lines. Renaming the folder is the easy way to rename a recording; NamePrevRec renames folder, parts and log together.
 
 ## Version history
+### Build 37
+- New Practical Defeat watcher (menu page "Practical Defeat"). Once a second it checks the player's defeated state, combat, whether the PD_DefeatHandler and PD_EventLoop quests are running and at which stage, the PD_Surrendered flag and whether a SexLab scene is running. Every change is written to the log and into the recording as a `pd` event (`state`, `stuck`, `cmd`, `clear`).
+- Stuck means: defeated, not in combat, no scene, and either the handler quest is not running (kind 1), or it has sat at an early stage for three times the wait with no event loop (kind 2), or the surrender flag is left set while not defeated (kind 3).
+- Automatic fix (on by default, can be switched off): after the wait (default 20 s) it runs `set PD_Surrendered to 0` and `StopCombat`; if still stuck 10 s later it runs `stopquest`, `resetquest`, `startquest` on PD_DefeatHandler, two seconds apart. At most three recoveries every ten minutes. A "Run recovery now" button runs the whole sequence by hand.
+- RaceMenu overlay slots (names containing `[Ovl`) are left out of the attached parts list, so it no longer fills up with them. Recordings are named Recorder_build_37.
+
 ### Build 36
 - Attached parts are now tracked per actor: every "look" line carries an `att` list of meshes and named nodes that are not plain skeleton (ovipositors, tentacles, tails, worn meshes), each with its hidden flag and scale. Scripts show, hide and scale these without any equip event, so the list is re-checked every 4 seconds and a new look line is written when it changes. The Editor 0.30.0 uses it to show and scale the same parts on its stand-ins.
 
